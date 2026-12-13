@@ -113,14 +113,14 @@ export class ManualWorkspace {
     this.publish({ loading: true, error: null, context: null });
     const pending = (async () => {
       try {
-        const [profile, accounts, categories] = await Promise.all([
+        const [loadedProfile, accounts, categories] = await Promise.all([
           this.api.profile(),
           this.api.accounts(),
           this.api.categories(),
         ]);
         if (epoch !== this.epoch || !this.ready || owner !== this.state.ownerId)
           return;
-        if (profile.id !== owner) throw new ClientError("INVALID_RESPONSE");
+        const profile = this.newestOwnedProfile(loadedProfile);
         this.publish({
           profile,
           context: {
@@ -257,12 +257,21 @@ export class ManualWorkspace {
       epoch = this.epoch;
     if (!this.ready || !profile) throw new ClientError("UNAVAILABLE");
     try {
-      await this.api.updateProfile({
+      const savedProfile = await this.api.updateProfile({
         ...change,
         expectedVersion: profile.version,
       });
       if (epoch !== this.epoch || ownerId !== this.state.ownerId || !this.ready)
         throw new ClientError("SESSION_CHANGED");
+      const confirmedProfile = this.newestOwnedProfile(savedProfile);
+      const { context } = this.state;
+      this.publish({
+        profile: confirmedProfile,
+        context: context && {
+          ...context,
+          ledgerTimeZone: confirmedProfile.ledgerTimeZone ?? null,
+        },
+      });
     } finally {
       if (epoch === this.epoch && ownerId === this.state.ownerId && this.ready)
         await this.load();
@@ -270,6 +279,12 @@ export class ManualWorkspace {
     if (epoch !== this.epoch || ownerId !== this.state.ownerId || !this.ready)
       throw new ClientError("SESSION_CHANGED");
     onSaved?.();
+  }
+  /** 같은 계정 안에서도 늦은 읽기로 이미 확인한 버전을 되돌리지 않는다. */
+  private newestOwnedProfile(incoming: Profile): Profile {
+    const { ownerId, profile } = this.state;
+    if (incoming.id !== ownerId) throw new ClientError("INVALID_RESPONSE");
+    return profile && profile.version > incoming.version ? profile : incoming;
   }
   /** 앱/계정 종료. 서버에 이미 전송한 쓰기까지 취소하지는 않는다. */
   public dispose(): void {

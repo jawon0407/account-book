@@ -188,6 +188,71 @@ describe("account-owned manual workspace", () => {
       screen: "residence", draft: { amount: "20,000", memo: "draft" },
     });
   });
+  it("keeps the saved nickname and version if reference refresh fails", async () => {
+    const { workspace, api } = fixture();
+    await ready(workspace);
+    api.updateProfile.mockResolvedValueOnce({
+      ...profile, nickname: "새 별명", version: 2,
+    });
+    api.categories.mockRejectedValueOnce(new ClientError("NETWORK"));
+
+    await workspace.setNickname("새 별명");
+
+    expect(workspace.snapshot()).toMatchObject({
+      profile: { nickname: "새 별명", version: 2 },
+      error: "NETWORK",
+    });
+  });
+  it("does not roll back the saved profile or ledger timezone on an older read", async () => {
+    const { workspace, api } = fixture();
+    await ready(workspace);
+    api.updateProfile.mockResolvedValueOnce({
+      ...profile,
+      residenceCountry: "JP",
+      ledgerTimeZone: "Asia/Tokyo",
+      version: 2,
+    });
+    api.profile.mockResolvedValueOnce(profile);
+
+    await workspace.setResidence("Asia/Tokyo", "JP");
+
+    expect(workspace.snapshot()).toMatchObject({
+      profile: { residenceCountry: "JP", ledgerTimeZone: "Asia/Tokyo", version: 2 },
+      context: { ledgerTimeZone: "Asia/Tokyo" },
+    });
+  });
+  it("adopts a newer profile version from a subsequent reload", async () => {
+    const { workspace, api } = fixture();
+    await ready(workspace);
+    api.updateProfile.mockResolvedValueOnce({
+      ...profile, nickname: "새 별명", version: 2,
+    });
+    api.profile.mockResolvedValueOnce({
+      ...profile, nickname: "다른 기기에서 저장", version: 3,
+    });
+
+    await workspace.setNickname("새 별명");
+
+    expect(workspace.snapshot().profile).toMatchObject({
+      nickname: "다른 기기에서 저장", version: 3,
+    });
+  });
+  it("does not accept a profile update result for a different owner", async () => {
+    const { workspace, api } = fixture();
+    await ready(workspace);
+    api.updateProfile.mockResolvedValueOnce({
+      ...profile, id: other, nickname: "다른 계정", version: 2,
+    });
+    const observed: (Profile | null)[] = [];
+    const unsubscribe = workspace.subscribe(() => observed.push(workspace.snapshot().profile));
+
+    await expect(workspace.setNickname("새 별명")).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+    });
+    unsubscribe();
+    expect(observed.every((value) => value === null || value.id === user)).toBe(true);
+    expect(workspace.snapshot().profile).toMatchObject({ id: user, version: 1 });
+  });
   it("does not accept a list request started before uncertainty or before a retry", async () => {
     const { workspace, api } = fixture();
     await ready(workspace);
