@@ -37,7 +37,7 @@ export async function openNotificationConsentDatabase(ingestion = false) {
     end $$`);
     for (const name of ["202607200001_security_auth_foundation.sql","202607230001_delegated_jwt_replay.sql"]) await admin.query(await readFile(new URL(`../../../supabase/migrations/${name}`,import.meta.url),"utf8"));
     await admin.query("set role app_consent_test_owner");
-    await admin.query(`create schema auth; create table auth.users(id uuid primary key,raw_app_meta_data jsonb,raw_user_meta_data jsonb,created_at timestamptz not null default now()); insert into auth.users(id,raw_app_meta_data) values('${EXISTING_USER}','{"provider":"email"}')`);
+    await admin.query(`create schema auth; create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,raw_app_meta_data jsonb,raw_user_meta_data jsonb,created_at timestamptz not null default now()); insert into auth.users(id,raw_app_meta_data) values('${EXISTING_USER}','{"provider":"email"}')`);
     for (const name of CORE_MIGRATIONS) await admin.query(await readFile(new URL(`../../../supabase/migrations/${name}`,import.meta.url),"utf8"));
     await admin.query("reset role");
     await admin.query(await readFile(new URL("../../../supabase/migrations/20261016040532_native_session_channel.sql",import.meta.url),"utf8"));

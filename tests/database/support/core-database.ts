@@ -14,6 +14,7 @@ export const CORE_MIGRATIONS = [
   "20261015165313_ledger_unassigned_counterparty.sql",
   "20261016074408_ledger_time_storage.sql",
   "20261016082800_ledger_time_cursor_index.sql",
+  "20261202084320_profile_residence.sql",
 ];
 
 /**
@@ -59,7 +60,8 @@ export async function openCoreDatabase(environment: NodeJS.ProcessEnv = process.
     // 관리형 postgres처럼 migration owner는 비슈퍼유저이지만 BYPASSRLS다. runtime에는 부여하지 않는다.
     await admin.query("set role app_core_test_owner");
     await admin.query(`create schema auth; create table auth.users (
-      id uuid primary key, raw_app_meta_data jsonb, raw_user_meta_data jsonb,
+      id uuid primary key, email text, email_confirmed_at timestamptz,
+      raw_app_meta_data jsonb, raw_user_meta_data jsonb,
       created_at timestamptz not null default now());
       insert into auth.users(id,raw_app_meta_data) values('${EXISTING_USER}','{"provider":"email"}');`);
     for (const name of CORE_MIGRATIONS) {

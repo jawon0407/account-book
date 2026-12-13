@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm/sql";
-import { bigint, check, foreignKey, index, pgSchema, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, foreignKey, index, pgSchema, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 export const appIdentity = pgSchema("user");
 /** Supabase 관리 테이블의 FK 대상만 선언한다. 이 선언으로 auth.users를 생성/관리하지 않는다. */
@@ -13,6 +13,8 @@ export const profiles = appIdentity.table("users", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  residenceCountry: text("residence_country"),
+  residenceRequiredAtSignup: boolean("residence_required_at_signup").notNull().default(true),
 },
 /** @param t 프로필 열. @returns 사용자 연결과 입력 경계. trigger/GRANT는 SQL migration에서 관리한다. */
 t => [
@@ -20,6 +22,7 @@ t => [
   check("profiles_nickname", sql`${t.nickname} is null or (${t.nickname}=btrim(${t.nickname}) and char_length(${t.nickname}) between 1 and 50)`),
   check("profiles_avatar", sql`${t.avatarObjectKey} is null or (char_length(${t.avatarObjectKey}) between 38 and 512 and left(${t.avatarObjectKey},37)=${t.userId}::text||'/' and ${t.avatarObjectKey} !~ '[[:cntrl:]]' and position('..' in ${t.avatarObjectKey})=0 and position(chr(92) in ${t.avatarObjectKey})=0 and position('://' in ${t.avatarObjectKey})=0)`),
   check("profiles_provider", sql`${t.signupProvider} in ('email','google','kakao','naver','unknown')`),
+  check("profiles_residence_country", sql`${t.residenceCountry} ~ '^[A-Z]{2}$'`),
   check("profiles_version", sql`${t.version} between 1 and 9007199254740991`),
   check("profiles_times", sql`isfinite(${t.createdAt}) and isfinite(${t.updatedAt}) and ${t.updatedAt}>=${t.createdAt} and (${t.deletedAt} is null or (isfinite(${t.deletedAt}) and ${t.deletedAt}>=${t.createdAt}))`),
 ]).enableRLS();

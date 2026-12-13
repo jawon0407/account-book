@@ -6,7 +6,6 @@ import { openCoreDatabase, type CoreDatabase } from "./support/core-database.js"
 let database: CoreDatabase;
 beforeAll(async () => {
   database = await openCoreDatabase();
-  await database.admin.query("alter table auth.users add column email text");
   await database.admin.query("update auth.users set email='member@example.test'");
   const sql = await readFile(new URL("../../supabase/migrations/202610010001_auth_account_lookup.sql", import.meta.url), "utf8").catch(() => "");
   if (sql) await database.admin.query(sql);

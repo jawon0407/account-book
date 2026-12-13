@@ -9,7 +9,6 @@ export default async function setup(bank = false) {
       await database.admin.query(await readFile(new URL(`../../../supabase/migrations/${name}`, import.meta.url), "utf8"));
     }
     // 실제 이메일 gate를 우회하지 않고 폐기용 Auth 테이블에 합성 이메일과 신규 migration을 준비한다.
-    await database.admin.query("alter table auth.users add column email text");
     for (const name of ["202610010001_auth_account_lookup.sql", "202610010002_oauth_signup_intent.sql"]) {
       await database.admin.query(await readFile(new URL(`../../../supabase/migrations/${name}`, import.meta.url), "utf8"));
     }
