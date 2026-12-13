@@ -41,6 +41,32 @@ async function fails(response: Response, status: number, code: string) {
 }
 
 describe("native ledger boundary", () => {
+  it.each([["GET", "profileGet"], ["PATCH", "profileUpdate"]] as const)(
+    "negotiates %s without exposing v2 fields to the installed strict parser",
+    async (method, operation) => {
+      const legacy = { ...profile, ledgerTimeZone: "Asia/Seoul" };
+      const latest = { ...legacy, verifiedEmail: "owner@example.test", residenceCountry: "KR", residenceRequired: false, nativeSignupProfileEligible: true };
+      for (const [header, expected] of [[{}, legacy], [{ "x-account-book-profile": "2" }, latest]] as const) {
+        const body = method === "PATCH" ? { nickname: "합성", expectedVersion: 1 } : undefined;
+        const response = await setup(latest).controller.handle(operation, request("/api/native/profile", method, body, header));
+        expect(response.status).toBe(200);
+        expect(response.headers.get("cache-control")).toBe("private, no-store");
+        expect(await response.json()).toEqual(expected);
+      }
+    },
+  );
+  it("accepts a legacy time zone-only patch but requires an explicit country from v2 Android", async () => {
+    const s = setup();
+    const path = "/api/native/profile";
+    const body = { expectedVersion: 1, ledgerTimeZone: "Asia/Seoul" };
+    expect((await s.controller.handle("profileUpdate", request(path, "PATCH", body))).status).toBe(200);
+    const v2 = { "x-account-book-profile": "2" };
+    await fails(await s.controller.handle("profileUpdate", request(path, "PATCH", body, v2)), 400, "PROFILE_VALIDATION_FAILED");
+    expect(s.delegatedApiClient.request).toHaveBeenCalledTimes(1);
+    const selection = { ...body, residenceCountry: "KR" };
+    expect((await s.controller.handle("profileUpdate", request(path, "PATCH", selection, v2))).status).toBe(200);
+    expect(JSON.parse(new TextDecoder().decode(s.delegatedApiClient.request.mock.calls[1]![0].body))).toEqual(selection);
+  });
   it.each([
     ["consentGet", "/collector/consent", "GET", undefined, {}, { version: 0,state: "not_granted",noticeVersion: "notification-access-v1" },200],
     ["consentChange", "/collector/consent", "PATCH", { action: "accept",expectedVersion: 0,noticeVersion: "notification-access-v1" }, {}, { version: 1,state: "granted",noticeVersion: "notification-access-v1" },200],

@@ -2,10 +2,55 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { timeApiFixture } from "./support/time-api-fixture.js";
 import { seedUser } from "./support/core-fixtures.js";
+import { asCoreRole, EXISTING_USER } from "./support/core-database.js";
 
 let db: Awaited<ReturnType<typeof timeApiFixture>>;
 beforeAll(async () => { db = await timeApiFixture(); });
 afterAll(async () => { await db?.close(); });
+
+it("allows nickname-only edits and legacy timezone updates without guessing a country", async () => {
+  const user = await seedUser(db.admin);
+  expect(await db.profiles.get(EXISTING_USER)).toMatchObject({ residenceCountry: null, residenceRequired: false });
+  expect(await db.profiles.get(user)).toMatchObject({ residenceCountry: null, residenceRequired: true });
+  expect(await db.profiles.update(user, { expectedVersion: 1, nickname: "합성 이름" }))
+    .toMatchObject({ nickname: "합성 이름", residenceCountry: null, residenceRequired: true, version: 2 });
+  expect(await db.profiles.update(user, { expectedVersion: 2, ledgerTimeZone: "Asia/Seoul" }))
+    .toMatchObject({ ledgerTimeZone: "Asia/Seoul", residenceCountry: null, residenceRequired: true, version: 3 });
+});
+
+it("only changes a stored country explicitly and rejects a legacy cross-country timezone atomically", async () => {
+  const user = await seedUser(db.admin);
+  expect(await db.profiles.update(user, { expectedVersion: 1, residenceCountry: "US", ledgerTimeZone: "America/New_York" }))
+    .toMatchObject({ residenceCountry: "US", residenceRequired: false, ledgerTimeZone: "America/New_York", version: 2 });
+  expect(await db.profiles.update(user, { expectedVersion: 2, ledgerTimeZone: "america/chicago" }))
+    .toMatchObject({ residenceCountry: "US", ledgerTimeZone: "America/Chicago", version: 3 });
+  await expect(db.profiles.update(user, { expectedVersion: 3, ledgerTimeZone: "Asia/Seoul" }))
+    .rejects.toMatchObject({ code: "PROFILE_VALIDATION_FAILED", status: 400 });
+  expect(await db.profiles.get(user)).toMatchObject({ residenceCountry: "US", ledgerTimeZone: "America/Chicago", version: 3 });
+  expect(await db.profiles.update(user, { expectedVersion: 3, residenceCountry: "KR", ledgerTimeZone: "Asia/Seoul" }))
+    .toMatchObject({ residenceCountry: "KR", ledgerTimeZone: "Asia/Seoul", version: 4 });
+  expect((await db.admin.query('select 1 from "user".ledger_time_history where user_id=$1', [user])).rowCount).toBe(3);
+});
+
+it("exposes only the owner's currently verified email through the narrow app_api grant", async () => {
+  const confirmed = await seedUser(db.admin), unconfirmed = await seedUser(db.admin);
+  await db.admin.query("update auth.users set email=$2, email_confirmed_at=now() where id=$1", [confirmed, "confirmed@example.test"]);
+  await db.admin.query("update auth.users set email=$2 where id=$1", [unconfirmed, "unconfirmed@example.test"]);
+  expect(await db.profiles.get(confirmed)).toMatchObject({ verifiedEmail: "confirmed@example.test" });
+  expect(await db.profiles.get(unconfirmed)).toMatchObject({ verifiedEmail: null });
+  const { rows: [permissions] } = await db.admin.query(`select
+    has_column_privilege('app_api','auth.users','email','SELECT') as direct_email,
+    has_function_privilege('app_api','"user".own_verified_email()','EXECUTE') as api,
+    has_function_privilege('anon','"user".own_verified_email()','EXECUTE') as anon,
+    has_function_privilege('authenticated','"user".own_verified_email()','EXECUTE') as authenticated,
+    has_function_privilege('service_role','"user".own_verified_email()','EXECUTE') as service_role,
+    has_function_privilege('app_session_bff','"user".own_verified_email()','EXECUTE') as bff`);
+  expect(permissions).toEqual({ direct_email: false, api: true, anon: false, authenticated: false, service_role: false, bff: false });
+  const read = async () => (await db.admin.query('select "user".own_verified_email() as email')).rows[0].email;
+  expect(await asCoreRole(db.admin, "app_api", undefined, read)).toBeNull();
+  await db.admin.query('update "user".users set deleted_at=now() where user_id=$1', [confirmed]);
+  expect(await asCoreRole(db.admin, "app_api", confirmed, read)).toBeNull();
+});
 
 it("sets the first residence explicitly and changes nickname/timezone in one version", async () => {
   const user = await seedUser(db.admin);

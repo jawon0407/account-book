@@ -44,6 +44,17 @@ async function failure(response: Response, status: number, code: string): Promis
 afterEach(() => vi.useRealTimers());
 
 describe("Core BFF", () => {
+  it("does not expose native-only profile fields even if a browser claims v2", async () => {
+    const { controller } = setup(Response.json({
+      ...profile, verifiedEmail: "owner@example.test", residenceCountry: "KR", residenceRequired: false, nativeSignupProfileEligible: true,
+    }));
+    const response = await controller.handle(
+      "profileGet",
+      request("/api/profile", "GET", undefined, { "x-account-book-profile": "2" }),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(profile);
+  });
   it("denies web creation despite a client-controlled Android header", async () => {
     const { controller, fetcher } = setup(Response.json(transaction, { status: 201 }));
     await failure(await controller.handle("transactionsCreate", request("/api/transactions", "POST", transactionInput, { "x-client-channel": "android" })), 403, "LEDGER_CHANNEL_FORBIDDEN");

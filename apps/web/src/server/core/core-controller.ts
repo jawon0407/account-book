@@ -1,3 +1,4 @@
+import { LegacyProfileSchema, UpdateProfileV2InputSchema } from "@account-book/contracts";
 import { SessionOperationError, type SessionService } from "../session/session-service.js";
 import type { DelegatedApiClient } from "../http/delegated-api-client.js";
 import { AuthRequestRejectedError } from "../security/request-origin.js";
@@ -5,6 +6,8 @@ import { CoreBoundaryError, boundedJson, coreJson, coreFailure, upstreamFailure 
 import { operationFor, targetFor, invalidInput } from "./operations.js";
 import { coreRequestSelector, coreSession, type CoreChannelPolicy } from "./channel-auth.js";
 export { sessionSelector } from "./channel-auth.js";
+
+const legacyProfileOutput = LegacyProfileSchema.strip();
 
 export type CoreDependencies = Readonly<{
   configuredOrigin: URL;
@@ -40,9 +43,12 @@ export class CoreController {
       const selector = await coreRequestSelector(this.policy, request, this.dependencies, now);
       const url = new URL(request.url);
       const target = targetFor(selected, url, parameters, this.policy.channel === "android" ? "/api/native/" : "/api/");
+      const isProfile = selected.path === "/v1/profile";
+      const nativeProfileV2 = isProfile && this.policy.channel === "android" && request.headers.get("X-Account-Book-Profile") === "2";
       let body = new Uint8Array();
       if (selected.input) {
-        try { body = new TextEncoder().encode(JSON.stringify(selected.input.parse(await boundedJson(request, 16_384)))); }
+        const schema = nativeProfileV2 ? UpdateProfileV2InputSchema : selected.input;
+        try { body = new TextEncoder().encode(JSON.stringify(schema.parse(await boundedJson(request, 16_384)))); }
         catch { throw invalidInput(selected); }
       }
       const session = await coreSession(this.policy, request, this.dependencies, selector, now);
@@ -54,10 +60,10 @@ export class CoreController {
         if (upstream.status !== selected.status) throw new Error("INVALID_STATUS");
         const output = selected.output.parse(parsed);
         // 응답 모양뿐 아니라 요청한 본인/자원의 ID가 일치하는지도 확인한다.
-        if (selected.path === "/v1/profile" && (output as { id: string }).id !== session.userId) throw new Error("INVALID_PROFILE");
+        if (isProfile && (output as { id: string }).id !== session.userId) throw new Error("INVALID_PROFILE");
         if (selected.item && (output as { id: string }).id !== parameters.id?.toLowerCase()) throw new Error("INVALID_RESOURCE");
         if (selected.list && (output as { items: unknown[] }).items.length > 1_000) throw new Error("INVALID_LIST");
-        return coreJson(output, selected.status);
+        return coreJson(isProfile && !nativeProfileV2 ? legacyProfileOutput.parse(output) : output, selected.status);
       } catch { return coreFailure("LEDGER_SERVICE_UNAVAILABLE", 502, read); }
     } catch (error) { return failure(error); }
   }

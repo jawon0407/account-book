@@ -2,17 +2,32 @@ import { z } from "zod";
 import { utf16Length } from "./string-length.js";
 import { ExpectedVersionSchema, LedgerIdSchema, TimestampSchema, VersionSchema } from "./ledger-common.js";
 import { LedgerTimeZoneSchema } from "./ledger-time.js";
+import { CurrentUserSchema } from "./auth.js";
+import { zonesForCountry } from "./residence-catalog.js";
 
-/** 닉네임/거주 시간대만 수정한다. 권한·효력 시각·가입 경로·탈퇴·이미지는 strict로 거부한다. */
+const CountryCodeSchema = z.string().regex(/^[A-Z]{2}$/u);
+
+/** 닉네임 또는 거주 기준만 수정한다. 사용자나 읽기 전용 필드는 외부에서 지정할 수 없다. */
 export const UpdateProfileInputSchema = z.object({
   nickname: z.string().trim().check(utf16Length(1, 50)).nullable().optional(),
   ledgerTimeZone: LedgerTimeZoneSchema.optional(),
+  residenceCountry: CountryCodeSchema.optional(),
   expectedVersion: ExpectedVersionSchema,
-}).strict().refine(value => value.nickname !== undefined || value.ledgerTimeZone !== undefined, { message: "PROFILE_UPDATE_EMPTY" });
+}).strict()
+  .refine(value => value.nickname !== undefined || value.ledgerTimeZone !== undefined, { message: "PROFILE_UPDATE_EMPTY" })
+  .refine(value => value.residenceCountry === undefined || (
+    value.ledgerTimeZone !== undefined && zonesForCountry(value.residenceCountry).includes(value.ledgerTimeZone)
+  ), { message: "PROFILE_RESIDENCE_ZONE_MISMATCH", path: ["ledgerTimeZone"] });
 export type UpdateProfileInput = z.infer<typeof UpdateProfileInputSchema>;
 
-/** 본인 앱 프로필의 공개 응답. Auth 비밀번호·이메일·토큰과 내부 감사 정보는 포함하지 않는다. */
-export const ProfileSchema = z.object({
+/** 새 앱의 거주 변경에는 국가가 필요하지만 닉네임만 보내는 요청은 그대로 유효하다. */
+export const UpdateProfileV2InputSchema = UpdateProfileInputSchema.refine(
+  value => value.ledgerTimeZone === undefined || value.residenceCountry !== undefined,
+  { message: "PROFILE_RESIDENCE_COUNTRY_REQUIRED", path: ["residenceCountry"] },
+);
+
+/** 이미 설치된 앱과 웹의 고정 응답. 새 필드는 여기 추가하지 않는다. */
+export const LegacyProfileSchema = z.object({
   id: LedgerIdSchema,
   nickname: z.string().check(utf16Length(1, 50)).nullable(),
   avatarObjectKey: z.string().check(utf16Length(38, 512)).nullable(),
@@ -24,4 +39,12 @@ export const ProfileSchema = z.object({
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 }).strict();
+
+/** v2 본인 프로필. 확인된 현재 이메일만 반환하며 비밀번호·토큰·등록 이름은 포함하지 않는다. */
+export const ProfileSchema = LegacyProfileSchema.extend({
+  verifiedEmail: CurrentUserSchema.shape.email.optional(),
+  residenceCountry: CountryCodeSchema.nullable().optional(),
+  residenceRequired: z.boolean().optional(),
+  nativeSignupProfileEligible: z.boolean().optional(),
+});
 export type Profile = z.infer<typeof ProfileSchema>;

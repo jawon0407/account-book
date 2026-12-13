@@ -3,12 +3,24 @@ import * as contracts from "./index.js";
 import { DelegatedScopeSchema } from "./internal-api.js";
 
 describe("profile public boundary", () => {
+  it("accepts a matched country and time zone in an explicit residence update", () => {
+    const selection = { expectedVersion: 1, residenceCountry: "KR", ledgerTimeZone: "Asia/Seoul" };
+    expect(contracts.UpdateProfileInputSchema.parse(selection)).toEqual(selection);
+  });
+  it.each([
+    { residenceCountry: "KR", ledgerTimeZone: "America/New_York" },
+    { residenceCountry: "KR", nickname: "라온" },
+    { residenceCountry: "ZZ", ledgerTimeZone: "Asia/Seoul" },
+  ])("rejects a missing or mismatched residence selection %j", selection => {
+    expect(contracts.UpdateProfileInputSchema.safeParse({ expectedVersion: 1, ...selection }).success).toBe(false);
+  });
+
   it("normalizes the nickname without accepting client-owned identity fields", () => {
     expect(contracts.UpdateProfileInputSchema.parse({ nickname: "  라온  ", expectedVersion: 1 }))
       .toEqual({ nickname: "라온", expectedVersion: 1 });
     expect(contracts.UpdateProfileInputSchema.parse({ nickname: null, expectedVersion: 2 }).nickname).toBeNull();
   });
-  it.each(["role", "userId", "signupProvider", "deletedAt", "avatarObjectKey"])("rejects protected %s", field => {
+  it.each(["role", "userId", "signupProvider", "deletedAt", "avatarObjectKey", "verifiedEmail", "residenceRequired", "nativeSignupProfileEligible"])("rejects protected %s", field => {
     expect(contracts.UpdateProfileInputSchema.safeParse({ nickname: "닉네임", expectedVersion: 1, [field]: "attacker" }).success).toBe(false);
   });
   it.each([

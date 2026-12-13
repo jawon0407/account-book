@@ -15,6 +15,10 @@ export async function nativeLedger(request: APIRequestContext, email = "verified
   }
   const headers = { Authorization: `Bearer ${sessionToken}` };
   return {
+    profileV2: () => request.get("/api/native/profile", {
+      headers: { ...headers, "X-Account-Book-Profile": "2" },
+      maxRetries: 0,
+    }),
     /** @param path 고정 테스트 경로. GET만 실행하며 자동 재전송은 없다. */
     get: (path: string) => request.get("/api/native/" + path, { headers, maxRetries: 0 }),
     /** @param path 고정 테스트 경로. @param data 한 생성 의도의 본문. 저장 전 키는 호출자가 고정할 수 있다. */

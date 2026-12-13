@@ -12,7 +12,7 @@ async function login(page: Page) {
   await expect(page.getByRole("heading", { name: "내 계좌", exact: true })).toBeVisible();
 }
 
-test("PC user can manage accounts, categories and profile through the real BFF/API/database", async ({ page }) => {
+test("PC user can manage accounts, categories and profile through the real BFF/API/database", async ({ page, request }) => {
   await page.goto("/app");
   await expect(page.getByRole("link", { name: "로그인하기" })).toBeVisible();
   await page.getByRole("link", { name: "로그인하기" }).click();
@@ -82,6 +82,19 @@ test("PC user can manage accounts, categories and profile through the real BFF/A
   await expect(page.getByRole("status").filter({ hasText: "닉네임을 저장했어요" })).toBeVisible();
   await page.reload();
   await expect(page.getByLabel("닉네임")).toHaveValue("테스트 사용자");
+  const native = await nativeLedger(request);
+  const legacy = await native.get("profile");
+  const modern = await native.profileV2();
+  expect(legacy.status()).toBe(200);
+  expect(modern.status()).toBe(200);
+  const legacyProfile = await legacy.json();
+  expect(legacyProfile).toMatchObject({ nickname: "테스트 사용자", ledgerTimeZone: null });
+  expect(legacyProfile).not.toHaveProperty("residenceRequired");
+  expect(legacyProfile).not.toHaveProperty("residenceCountry");
+  expect(legacyProfile).not.toHaveProperty("verifiedEmail");
+  expect(await modern.json()).toMatchObject({
+    ...legacyProfile, residenceCountry: null, residenceRequired: true, verifiedEmail: null,
+  });
   await page.getByRole("button", { name: "로그아웃", exact: true }).click();
   await expect(page.getByRole("heading", { name: "로그아웃했어요", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "로그인하기" })).toBeVisible();
