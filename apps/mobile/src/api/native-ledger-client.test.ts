@@ -65,22 +65,45 @@ describe("native ledger HTTP commands", () => {
       expect(request.credentials).toBe("omit");
       expect(request.redirect).toBe("error");
     }
+    expect(requests.map((request) => request.headers.get("x-account-book-profile"))).toEqual(["2", null, null]);
   });
-  it("sends timezone selection with expectedVersion without inventing nickname", async () => {
+  it("sends country and timezone on native profile v2 without inventing nickname", async () => {
     let captured: Request | undefined;
     const client = new NativeClient("https://ledger.example", async (raw) => {
       captured = new Request(raw);
       return json(profile);
     });
     await client.ledger.updateProfile(token, {
+      residenceCountry: "KR",
       ledgerTimeZone: "Asia/Seoul",
       expectedVersion: 1,
     });
     expect(captured!.method).toBe("PATCH");
+    expect(captured!.headers.get("x-account-book-profile")).toBe("2");
     expect(await captured!.json()).toEqual({
+      residenceCountry: "KR",
       ledgerTimeZone: "Asia/Seoul",
       expectedVersion: 1,
     });
+  });
+  it("clears a legacy nickname without sending residence data on v2 PATCH", async () => {
+    let captured: Request | undefined;
+    const client = new NativeClient("https://ledger.example", async (raw) => {
+      captured = new Request(raw);
+      return json(profile);
+    });
+    await client.ledger.updateProfile(token, { nickname: null, expectedVersion: 1 });
+    expect(captured!.headers.get("x-account-book-profile")).toBe("2");
+    expect(await captured!.json()).toEqual({ nickname: null, expectedVersion: 1 });
+  });
+  it("does not send a timezone-only mutation from the v2 client", async () => {
+    const transport = vi.fn(async () => json(profile));
+    const client = new NativeClient("https://ledger.example", transport);
+    await expect(client.ledger.updateProfile(token, {
+      ledgerTimeZone: "Asia/Seoul",
+      expectedVersion: 1,
+    })).rejects.toMatchObject({ code: "PROFILE_VALIDATION_FAILED" });
+    expect(transport).not.toHaveBeenCalled();
   });
   it("normalizes unassigned references and preserves supplied request key", async () => {
     let captured: Request | undefined;

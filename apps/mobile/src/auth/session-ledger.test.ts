@@ -131,6 +131,7 @@ describe("session-owned ledger access", () => {
     expect(
       (
         await f.manager.updateProfile({
+          residenceCountry: "KR",
           ledgerTimeZone: "Asia/Seoul",
           expectedVersion: 1,
         })
@@ -146,6 +147,7 @@ describe("session-owned ledger access", () => {
     });
     await expect(
       f.manager.updateProfile({
+        residenceCountry: "KR",
         ledgerTimeZone: "Asia/Seoul",
         expectedVersion: 1,
       }),

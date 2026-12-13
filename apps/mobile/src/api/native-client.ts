@@ -157,6 +157,9 @@ export class NativeClient {
         headers: {
           accept: "application/json",
           ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+          ...(path === "profile" && (method === "GET" || method === "PATCH")
+            ? { "X-Account-Book-Profile": "2" }
+            : {}),
         },
         ...(body === undefined ? {} : { json: body }),
       });

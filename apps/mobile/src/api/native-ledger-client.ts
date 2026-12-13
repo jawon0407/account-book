@@ -5,7 +5,7 @@ import {
   CreateTransactionInputSchema,
   ProfileSchema,
   TransactionSchema,
-  UpdateProfileInputSchema,
+  UpdateProfileV2InputSchema,
   type CreateTransactionInput,
   type UpdateProfileInput,
 } from "@account-book/contracts";
@@ -32,7 +32,7 @@ export class NativeLedgerClient {
 
   /** @param token 현재 세션. @param input 닉네임/거주 기준과 조회 당시 버전. */
   public async updateProfile(token: string, input: UpdateProfileInput) {
-    const parsed = UpdateProfileInputSchema.safeParse(input);
+    const parsed = UpdateProfileV2InputSchema.safeParse(input);
     if (!parsed.success) throw new ClientError("PROFILE_VALIDATION_FAILED");
     return this.request("profile", "PATCH", ProfileSchema, token, parsed.data);
   }

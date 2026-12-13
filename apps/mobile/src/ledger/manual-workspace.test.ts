@@ -165,10 +165,27 @@ describe("account-owned manual workspace", () => {
   it("uses expectedVersion for explicit residence changes, then reloads references", async () => {
     const { workspace, api } = fixture();
     await ready(workspace);
-    await workspace.setResidence("America/New_York");
+    await workspace.setResidence("America/New_York", "US");
     expect(api.updateProfile).toHaveBeenCalledWith({
+      residenceCountry: "US",
       ledgerTimeZone: "America/New_York",
       expectedVersion: 1,
+    });
+  });
+  it.each([
+    ["  새 별명  ", "새 별명"],
+    ["  ", null],
+  ])("writes only the legacy nickname and preserves the screen and draft", async (draft, nickname) => {
+    const { workspace, api } = fixture();
+    api.profile.mockResolvedValue({ ...profile, nickname: "이전 별명" });
+    await ready(workspace);
+    workspace.open("manual");
+    workspace.edit({ amount: "20,000", memo: "draft" });
+    workspace.open("residence");
+    await workspace.setNickname(draft);
+    expect(api.updateProfile).toHaveBeenCalledExactlyOnceWith({ nickname, expectedVersion: 1 });
+    expect(workspace.snapshot()).toMatchObject({
+      screen: "residence", draft: { amount: "20,000", memo: "draft" },
     });
   });
   it("does not accept a list request started before uncertainty or before a retry", async () => {
@@ -207,7 +224,7 @@ describe("account-owned manual workspace", () => {
           finish = resolve;
         }),
     );
-    const update = workspace.setResidence("Asia/Tokyo");
+    const update = workspace.setResidence("Asia/Tokyo", "JP");
     await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
     workspace.acceptSession({ status: "ready", userId: other });
     finish(profile);
@@ -225,7 +242,7 @@ describe("account-owned manual workspace", () => {
           finish = resolve;
         }),
     );
-    const update = workspace.setResidence("Asia/Tokyo");
+    const update = workspace.setResidence("Asia/Tokyo", "JP");
     await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
     workspace.open("ledger");
     finish(profile);
@@ -239,7 +256,7 @@ describe("account-owned manual workspace", () => {
       new ClientError("LEDGER_VERSION_CONFLICT", 409),
     );
     const before = api.profile.mock.calls.length;
-    await expect(workspace.setResidence("Asia/Tokyo")).rejects.toMatchObject({
+    await expect(workspace.setResidence("Asia/Tokyo", "JP")).rejects.toMatchObject({
       code: "LEDGER_VERSION_CONFLICT",
     });
     expect(api.updateProfile).toHaveBeenCalledTimes(1);

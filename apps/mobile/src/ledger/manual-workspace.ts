@@ -1,4 +1,4 @@
-import type { Profile } from "@account-book/contracts";
+import type { Profile, UpdateProfileInput } from "@account-book/contracts";
 import { ClientError, type ClientErrorCode } from "../api/client-error";
 import type { SessionManager, SessionState } from "../auth/session-manager";
 import { ManualEntry } from "./manual-entry";
@@ -231,15 +231,34 @@ export class ManualWorkspace {
     this.publish({ draft: this.blank(), listChecked: false, screen: "manual" });
     return true;
   }
-  /** @param ledgerTimeZone 사용자가 확인한 거주 기준. 기기 시간대를 자동 저장하지 않는다. */
-  public async setResidence(ledgerTimeZone: string): Promise<void> {
+  /** 거주 기준을 건드리지 않고 닉네임만 바꾼다. 빈 입력은 해제다. */
+  public async setNickname(draft: string): Promise<void> {
+    await this.saveProfile({ nickname: draft.trim() || null });
+  }
+  /** 사용자가 확인한 국가와 시간대를 함께 저장한다. 기기 시간대를 자동 저장하지 않는다. */
+  public async setResidence(
+    ledgerTimeZone: string,
+    residenceCountry: string,
+  ): Promise<void> {
+    const navigationEpoch = this.navigationEpoch;
+    await this.saveProfile({ ledgerTimeZone, residenceCountry }, () => {
+      if (
+        navigationEpoch === this.navigationEpoch &&
+        this.state.screen === "residence"
+      )
+        this.open("manual");
+    });
+  }
+  private async saveProfile(
+    change: Omit<UpdateProfileInput, "expectedVersion">,
+    onSaved?: () => void,
+  ): Promise<void> {
     const { profile, ownerId } = this.state,
-      epoch = this.epoch,
-      navigationEpoch = this.navigationEpoch;
+      epoch = this.epoch;
     if (!this.ready || !profile) throw new ClientError("UNAVAILABLE");
     try {
       await this.api.updateProfile({
-        ledgerTimeZone,
+        ...change,
         expectedVersion: profile.version,
       });
       if (epoch !== this.epoch || ownerId !== this.state.ownerId || !this.ready)
@@ -250,11 +269,7 @@ export class ManualWorkspace {
     }
     if (epoch !== this.epoch || ownerId !== this.state.ownerId || !this.ready)
       throw new ClientError("SESSION_CHANGED");
-    if (
-      navigationEpoch === this.navigationEpoch &&
-      this.state.screen === "residence"
-    )
-      this.open("manual");
+    onSaved?.();
   }
   /** 앱/계정 종료. 서버에 이미 전송한 쓰기까지 취소하지는 않는다. */
   public dispose(): void {
