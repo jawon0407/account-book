@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { residenceCountries, zonesForCountry } from "@account-book/contracts";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { timeApiFixture } from "./support/time-api-fixture.js";
 import { seedUser } from "./support/core-fixtures.js";
@@ -7,6 +8,15 @@ import { asCoreRole, EXISTING_USER } from "./support/core-database.js";
 let db: Awaited<ReturnType<typeof timeApiFixture>>;
 beforeAll(async () => { db = await timeApiFixture(); });
 afterAll(async () => { await db?.close(); });
+
+it("only offers residence time zones that PostgreSQL can store", async () => {
+  const zones = [...new Set(residenceCountries.flatMap(({ code }) => zonesForCountry(code)))];
+  const unsupported = await db.admin.query(
+    'select zone from unnest($1::text[]) as choices(zone) where not "user".is_ledger_time_zone(zone)',
+    [zones],
+  );
+  expect(unsupported.rows).toEqual([]);
+});
 
 it("allows nickname-only edits and legacy timezone updates without guessing a country", async () => {
   const user = await seedUser(db.admin);

@@ -45,7 +45,9 @@ const catalog: Record<string, readonly [string, ...string[]]> = {
   CH: ["스위스","Europe/Zurich"],
   CI: ["코트디부아르","Africa/Abidjan"],
   CK: ["쿡 제도","Pacific/Rarotonga"],
-  CL: ["칠레","America/Santiago","America/Coyhaique","America/Punta_Arenas","Pacific/Easter"],
+  // America/Coyhaique is not recognized by the pinned Node 22.15.1 time-zone data.
+  // Omit it until the server accepts it; do not map it to a different region.
+  CL: ["칠레","America/Santiago","America/Punta_Arenas","Pacific/Easter"],
   CM: ["카메룬","Africa/Douala"],
   CN: ["중국","Asia/Shanghai","Asia/Urumqi"],
   CO: ["콜롬비아","America/Bogota"],

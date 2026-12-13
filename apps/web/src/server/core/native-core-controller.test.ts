@@ -55,7 +55,7 @@ describe("native ledger boundary", () => {
       }
     },
   );
-  it("accepts a legacy time zone-only patch but requires an explicit country from v2 Android", async () => {
+  it("keeps the legacy time zone patch and reserves explicit country writes for v2", async () => {
     const s = setup();
     const path = "/api/native/profile";
     const body = { expectedVersion: 1, ledgerTimeZone: "Asia/Seoul" };
@@ -64,6 +64,8 @@ describe("native ledger boundary", () => {
     await fails(await s.controller.handle("profileUpdate", request(path, "PATCH", body, v2)), 400, "PROFILE_VALIDATION_FAILED");
     expect(s.delegatedApiClient.request).toHaveBeenCalledTimes(1);
     const selection = { ...body, residenceCountry: "KR" };
+    await fails(await s.controller.handle("profileUpdate", request(path, "PATCH", selection)), 400, "PROFILE_VALIDATION_FAILED");
+    expect(s.delegatedApiClient.request).toHaveBeenCalledTimes(1);
     expect((await s.controller.handle("profileUpdate", request(path, "PATCH", selection, v2))).status).toBe(200);
     expect(JSON.parse(new TextDecoder().decode(s.delegatedApiClient.request.mock.calls[1]![0].body))).toEqual(selection);
   });

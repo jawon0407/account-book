@@ -55,6 +55,16 @@ describe("Core BFF", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(profile);
   });
+  it("rejects a browser writing the native-only country even with a v2 header", async () => {
+    const { controller, fetcher } = setup();
+    const body = { expectedVersion: 1, residenceCountry: "KR", ledgerTimeZone: "Asia/Seoul" };
+    const response = await controller.handle(
+      "profileUpdate",
+      request("/api/profile", "PATCH", body, { "x-account-book-profile": "2" }),
+    );
+    await failure(response, 400, "PROFILE_VALIDATION_FAILED");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
   it("denies web creation despite a client-controlled Android header", async () => {
     const { controller, fetcher } = setup(Response.json(transaction, { status: 201 }));
     await failure(await controller.handle("transactionsCreate", request("/api/transactions", "POST", transactionInput, { "x-client-channel": "android" })), 403, "LEDGER_CHANNEL_FORBIDDEN");

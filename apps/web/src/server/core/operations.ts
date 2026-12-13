@@ -1,5 +1,5 @@
 import {
-  ProfileSchema, UpdateProfileInputSchema,
+  ProfileSchema, LegacyUpdateProfileInputSchema,
   AccountSchema, AccountListResponseSchema, CreateAccountInputSchema, UpdateAccountInputSchema, ArchiveAccountInputSchema,
   CategorySchema, CategoryListResponseSchema, CreateCategoryInputSchema, UpdateCategoryInputSchema, ArchiveCategoryInputSchema,
   LedgerIdSchema,
@@ -36,7 +36,7 @@ const operations = {
   transactionsList: { method: "GET", scope: "transaction:read", path: "/v1/transactions", list: true, output: TransactionListResponseSchema, status: 200 },
   transactionsCreate: { method: "POST", scope: "transaction:write", path: "/v1/transactions", androidOnly: true, input: CreateTransactionInputSchema, output: TransactionSchema, status: 201 },
   profileGet: { method: "GET", scope: "profile:read", path: "/v1/profile", output: ProfileSchema, status: 200 },
-  profileUpdate: { method: "PATCH", scope: "profile:write", path: "/v1/profile", input: UpdateProfileInputSchema, output: ProfileSchema, status: 200 },
+  profileUpdate: { method: "PATCH", scope: "profile:write", path: "/v1/profile", input: LegacyUpdateProfileInputSchema, output: ProfileSchema, status: 200 },
   accountsList: { method: "GET", scope: "account:read", path: "/v1/accounts", list: true, output: AccountListResponseSchema, status: 200 },
   accountsCreate: { method: "POST", scope: "account:write", path: "/v1/accounts", input: CreateAccountInputSchema, output: AccountSchema, status: 201 },
   accountsUpdate: { method: "PATCH", scope: "account:write", path: "/v1/accounts", item: true, input: UpdateAccountInputSchema, output: AccountSchema, status: 200 },

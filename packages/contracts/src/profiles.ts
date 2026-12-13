@@ -7,14 +7,17 @@ import { zonesForCountry } from "./residence-catalog.js";
 
 const CountryCodeSchema = z.string().regex(/^[A-Z]{2}$/u);
 
-/** 닉네임 또는 거주 기준만 수정한다. 사용자나 읽기 전용 필드는 외부에서 지정할 수 없다. */
-export const UpdateProfileInputSchema = z.object({
+/** 구형 Android와 PC의 고정 쓰기 계약. 새 필드는 v2에만 노출한다. */
+export const LegacyUpdateProfileInputSchema = z.object({
   nickname: z.string().trim().check(utf16Length(1, 50)).nullable().optional(),
   ledgerTimeZone: LedgerTimeZoneSchema.optional(),
-  residenceCountry: CountryCodeSchema.optional(),
   expectedVersion: ExpectedVersionSchema,
 }).strict()
-  .refine(value => value.nickname !== undefined || value.ledgerTimeZone !== undefined, { message: "PROFILE_UPDATE_EMPTY" })
+  .refine(value => value.nickname !== undefined || value.ledgerTimeZone !== undefined, { message: "PROFILE_UPDATE_EMPTY" });
+
+/** 위임 API가 받는 두 버전의 공통 저장 계약. 사용자나 읽기 전용 값은 외부에서 지정할 수 없다. */
+export const UpdateProfileInputSchema = LegacyUpdateProfileInputSchema
+  .safeExtend({ residenceCountry: CountryCodeSchema.optional() })
   .refine(value => value.residenceCountry === undefined || (
     value.ledgerTimeZone !== undefined && zonesForCountry(value.residenceCountry).includes(value.ledgerTimeZone)
   ), { message: "PROFILE_RESIDENCE_ZONE_MISMATCH", path: ["ledgerTimeZone"] });
