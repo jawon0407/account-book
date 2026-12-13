@@ -65,9 +65,9 @@ const expectedWorkspaceOverrides = {
   "query-string@7.1.3>decode-uri-component": "0.5.1",
   "browserslist@4.29.3": "4.28.7",
   "xcode@3.0.1>uuid": "11.1.1",
-  "next@16.4.1>sharp": "-",
-  "next@16.4.1>postcss": "8.5.23",
-  "next@16.4.1>baseline-browser-mapping": "2.11.0",
+  "next@16.4.6>sharp": "-",
+  "next@16.4.6>postcss": "8.5.23",
+  "next@16.4.6>baseline-browser-mapping": "2.11.0",
   "source-map-js@1.2.1": "1.2.2",
   "undici@>=7.0.0 <7.30.1": "7.30.1",
   "node-forge@<=1.4.0": "1.4.1",
@@ -218,7 +218,7 @@ test("workspace pins strict TypeScript, boundaries, and verification policy", ()
 
   assert.deepEqual(pkg.devDependencies, expectedDevDependencies);
   assert.equal(apiPackage.dependencies.fastify, "5.12.6");
-  assert.equal(webPackage.dependencies.next, "16.4.1");
+  assert.equal(webPackage.dependencies.next, "16.4.6");
   for (const path of [apiPackagePath, webPackagePath,
     join(rootDir, "apps/mobile/package.json"),
     join(rootDir, "packages/contracts/package.json")]) {
@@ -299,7 +299,7 @@ test("workspace pins strict TypeScript, boundaries, and verification policy", ()
       }),
   );
   assert.deepEqual(allowBuilds, { esbuild: true });
-  // Next 16.4.1 declares sharp only as an optional image optimizer.
+  // Next declares sharp only as an optional image optimizer.
   // The app has no next/image usage, so keep that unused native dependency absent.
   // Its production PostCSS dependency and Fastify stack are pinned to patched releases.
   assert.deepEqual(
@@ -344,12 +344,12 @@ test("Next security update excludes audited vulnerable resolutions", () => {
   // 콜백 매개변수는 없으며 파일 읽기 외에 설치나 네트워크 부작용은 없다.
   const lockfile = readFileSync(lockfilePath, "utf8");
   assert.equal(
-    /^ {2}next@16\.4\.1:/mu.test(lockfile),
+    /^ {2}next@16\.4\.6:/mu.test(lockfile),
     true,
     "patched Next resolution must exist",
   );
   assert.equal(
-    /^ {2}next@16\.(?:3\.\d+|4\.0):/mu.test(lockfile),
+    /^ {2}next@16\.(?:3\.\d+|4\.[0-5]):/mu.test(lockfile),
     false,
     "audited vulnerable Next must be absent",
   );
