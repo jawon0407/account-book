@@ -68,6 +68,9 @@ const expectedWorkspaceOverrides = {
   "next@16.4.6>sharp": "-",
   "next@16.4.6>postcss": "8.5.23",
   "next@16.4.6>baseline-browser-mapping": "2.11.0",
+  "cross-spawn@>=7.0.0 <7.1.1": "7.1.1",
+  "ws@>=7.0.0 <7.5.14": "7.5.14",
+  "ws@>=8.0.0 <8.23.0": "8.23.0",
   "source-map-js@1.2.1": "1.2.2",
   "undici@>=7.0.0 <7.30.1": "7.30.1",
   "node-forge@<=1.4.0": "1.4.1",
@@ -368,6 +371,14 @@ test("Next security update excludes audited vulnerable resolutions", () => {
     false,
     "unused native image optimizer must remain absent",
   );
+});
+
+test("audited WebSocket and process-spawn resolutions stay on their patched majors", () => {
+  const lockfile = readFileSync(lockfilePath, "utf8");
+  for (const resolution of ["cross-spawn@7.1.1", "ws@7.5.14", "ws@8.23.0"]) {
+    assert.equal(lockfile.includes(`\n  ${resolution}:\n`), true, resolution);
+  }
+  assert.doesNotMatch(lockfile, /^ {2}(?:cross-spawn@7\.0\.6|ws@7\.5\.13|ws@8\.22\.0):/mu);
 });
 
 test("workspace policy detects unapproved local TypeScript config overrides", () => {
