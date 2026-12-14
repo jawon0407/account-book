@@ -158,6 +158,13 @@ describe("EmailAuthService PKCE confirmation continuity", () => {
     expect(subject.provider.calls.signUp[0]).toEqual([validInput, new URL("http://localhost:3000/confirm"), expect.any(String)]);
   });
 
+  it("rejects a malformed registration ticket without calling the signup provider", async () => {
+    const subject = setup();
+    await expect(subject.service.signUp(validInput, { ...subject.context, registrationTicket: "not-a-uuid" }))
+      .rejects.toMatchObject({ code: "AUTH_PROVIDER_UNAVAILABLE", message: "AUTH_PROVIDER_UNAVAILABLE" });
+    expect(subject.provider.calls.signUp).toEqual([]);
+  });
+
   it.each(["signUp", "signIn"] as const)("rejects malformed %s input before external effects", async (method) => {
     const subject = setup();
     await expect(subject.service[method]({}, subject.context)).rejects.toMatchObject({ code: "AUTH_INVALID_CREDENTIALS" });
