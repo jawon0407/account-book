@@ -5,6 +5,7 @@ import { createPkceVerifier, derivePkceChallenge } from "../security/pkce.js";
 import { hashSessionSelector } from "../security/session-selector.js";
 import { decryptToken, encryptToken, type TokenKeyring } from "../security/token-envelope.js";
 import { AuthProviderError, type AuthProviderErrorCode, type AuthProviderPort, type RecoveryContext } from "./auth-provider-port.js";
+import type { NativeRegistration } from "../native-auth/native-registration.js";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const RECOVERY_LIFETIME_MS = 15 * 60_000;
@@ -200,6 +201,7 @@ export class PasswordRecoveryService {
     private readonly repository: RecoveryRepository,
     private readonly provider: RecoveryProvider,
     private readonly keyring: TokenKeyring,
+    private readonly registration: Pick<NativeRegistration, "permitsRecovery">,
     private readonly createId: () => string = randomUUID,
     private readonly createVerifier: () => string = createPkceVerifier,
   ) {}
@@ -218,11 +220,12 @@ export class PasswordRecoveryService {
    * @returns 계정 존재 여부를 드러내지 않는 accepted: true.
    * @throws 입력·저장소·제공자 실패의 고정 코드.
    */
-  public async start(email: unknown, recoveryContext: PasswordRecoveryContext): Promise<Readonly<{ accepted: true }>> {
+  public async start(email: unknown, recoveryContext: PasswordRecoveryContext, name?: string): Promise<Readonly<{ accepted: true }>> {
     try {
       const parsed = PasswordResetRequestInputSchema.safeParse({ email });
       if (!parsed.success) return fail("AUTH_INVALID_CREDENTIALS");
       const trusted = context(recoveryContext);
+      const permitted = await this.registration.permitsRecovery(parsed.data.email, name);
       const id = this.createId();
       if (!validUuid(id)) return fail("AUTH_PROVIDER_UNAVAILABLE");
       const verifier = this.createVerifier();
@@ -240,7 +243,10 @@ export class PasswordRecoveryService {
         passwordUpdateClaimedAt: null,
         consumedAt: null,
       });
-      await this.provider.requestPasswordReset(parsed.data.email, trusted.passwordResetRedirectUrl, challenge);
+      if (permitted) {
+        try { await this.provider.requestPasswordReset(parsed.data.email, trusted.passwordResetRedirectUrl, challenge); }
+        catch { process.emitWarning("Password recovery delivery was not confirmed.", { code: "RECOVERY_DELIVERY_UNCONFIRMED" }); }
+      }
       return { accepted: true };
     } catch (error) {
       if (error instanceof AuthProviderError && error.code === "AUTH_INVALID_CREDENTIALS") return { accepted: true };

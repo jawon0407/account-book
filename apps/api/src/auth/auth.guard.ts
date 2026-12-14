@@ -3,7 +3,7 @@ import type { CanActivate, ExecutionContext } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import type { FastifyRequest } from "fastify";
 import {
-  DELEGATED_JSON_BODY_MAX_BYTES,
+  delegatedJsonBodyLimit,
   DELEGATED_JWT_MAX_BYTES,
   DelegatedClientChannelSchema,
   DelegatedScopeSchema,
@@ -105,7 +105,7 @@ function requestIdAndFraming(request: FastifyRequest, headers: ReadonlyMap<strin
   if (request.method !== "POST" && request.method !== "PATCH" && request.method !== "DELETE") {
     throw new InvalidAccessTokenError();
   }
-  if (rawBody === undefined || body.byteLength === 0 || body.byteLength > DELEGATED_JSON_BODY_MAX_BYTES) {
+  if (rawBody === undefined || body.byteLength === 0 || body.byteLength > delegatedJsonBodyLimit(request.method, target)) {
     throw new InvalidAccessTokenError();
   }
   try {

@@ -4,7 +4,7 @@ const module = await import("./native-rate-limiter.js").catch(() => ({} as Recor
 const Limiter = module.NativeRateLimiter as new (query: (text: string, values: unknown[]) => Promise<{ rows: unknown[] }>, key: Uint8Array) => { consume(operation: NativeRateOperation, scope: NativeRateScope, value: string): Promise<boolean> };
 
 describe("native shared rate limiter", () => {
-  it.each([["ledgerRead", 1200, 60], ["ledgerWrite", 600, 30]] as const)("separates %s from auth budgets", async (operation, globalLimit, identityLimit) => {
+  it.each([["ledgerRead", 1200, 60], ["ledgerWrite", 600, 30], ["reminderAuthority",600,10]] as const)("separates %s from auth budgets", async (operation, globalLimit, identityLimit) => {
     const query = vi.fn<(text: string, values: unknown[]) => Promise<{ rows: unknown[] }>>(async () => ({ rows: [{ count: 1 }] }));
     const limiter = new Limiter(query, new Uint8Array(32));
     await limiter.consume(operation, "global", "all");
@@ -12,6 +12,13 @@ describe("native shared rate limiter", () => {
     expect(query.mock.calls[0]![1].slice(1)).toEqual([60, globalLimit, true]);
     expect(query.mock.calls[1]![1].slice(1)).toEqual([60, identityLimit, false]);
     expect(query.mock.calls[0]![1][0]).not.toEqual(query.mock.calls[1]![1][0]);
+  });
+  it("keeps reminder traffic out of the stricter account entry windows", async () => {
+    const limiter = new Limiter(async () => ({rows:[{count:4}]}), new Uint8Array(32));
+    expect(await limiter.consume("entryStart","email","a@example.test")).toBe(false);
+    for (const operation of ["entryStart","entryRedeem"] as const)
+      expect(await limiter.consume(operation,"device","installation")).toBe(true);
+    await expect(limiter.consume("reminderAuthority","device","installation")).rejects.toThrow();
   });
   it("uses an opaque scoped fingerprint and denies requests above the budget", async () => {
     expect(Limiter).toBeTypeOf("function");

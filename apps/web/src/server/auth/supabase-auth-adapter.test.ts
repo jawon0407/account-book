@@ -18,6 +18,11 @@ import {
 vi.mock("server-only", () => ({}));
 
 describe("SupabaseAuthAdapter explicit server PKCE boundary", () => {
+  it("supplies only an opaque registration ticket as provider metadata", async () => {
+    const setup = adapter(), ticket = "77777777-2222-4222-8222-222222222222";
+    await setup.adapter.signUp({email:"synthetic@example.test",password:"synthetic-password"},new URL("https://app.example.test/confirm"),challenge,ticket);
+    expect(JSON.parse(String(request(setup,0).init.body)).data).toEqual({account_book_registration:ticket});
+  });
   it("rejects invalid signup, reset and password-update inputs before transport", async () => {
     const setup = adapter();
     const redirect = new URL("https://app.example.test/confirm");

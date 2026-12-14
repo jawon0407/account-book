@@ -45,9 +45,10 @@ export class ProfilesRepository {
     if (!row) throw new CoreError("AUTH_SESSION_EXPIRED", 401);
     const email = CurrentUserSchema.shape.email.safeParse(row.verified_email);
     return ProfileSchema.parse({ id: row.user_id, nickname: row.nickname, avatarObjectKey: row.avatar_object_key,
-      signupProvider: row.signup_provider, role: row.role, version: safeInteger(row.version), ledgerTimeZone: row.ledger_time_zone,
+      nativeSignupProfileEligible: row.native_signup_profile_eligible === true,
       verifiedEmail: email.success ? email.data : null, residenceCountry: row.residence_country,
       residenceRequired: row.residence_required_at_signup === true && row.residence_country === null,
+      signupProvider: row.signup_provider, role: row.role, version: safeInteger(row.version), ledgerTimeZone: row.ledger_time_zone,
       createdAt: isoTimestamp(row.created_at), updatedAt: isoTimestamp(row.updated_at) });
   }
 }

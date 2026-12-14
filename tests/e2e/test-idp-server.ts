@@ -1,5 +1,6 @@
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createRequire } from "node:module";
 
 const HOST = "127.0.0.1";
 const PORT = 4510;
@@ -102,6 +103,15 @@ const server = createServer(async (request, response) => {
         : refresh === null ? undefined : refreshSessions.get(refresh);
       if (!identity) return json(response, 401, { code: "AUTH_INVALID_CREDENTIALS" });
       const { userId, email, sessionId: supabaseSessionId } = identity;
+      // Only the owned bill-device test stack models the provider's durable session table.
+      // Create only on a successful password grant, never repair/re-create on a refresh.
+      if (refresh === null && process.argv.includes("--bill-device-provider")) {
+        if(process.env.BILL_DEVICE_DISPOSABLE!=="true")throw Error("DISPOSABLE_PROVIDER_REQUIRED");
+        const { Client }=createRequire(new URL("../database/package.json",import.meta.url))("pg");
+        const db=new Client({connectionString:"postgresql://postgres:postgres@127.0.0.1:5432/account_book_core_test",connectionTimeoutMillis:3000});
+        try {await db.connect();await db.query("insert into auth.sessions(id,user_id) values($1,$2)",[supabaseSessionId,userId]);}
+        finally {await db.end();}
+      }
       if (refresh !== null) refreshSessions.delete(refresh);
       const refreshToken = `${TEST_REFRESH_TOKEN}:${randomUUID()}`;
       refreshSessions.set(refreshToken, identity);

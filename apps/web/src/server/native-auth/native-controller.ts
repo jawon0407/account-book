@@ -1,5 +1,6 @@
 import "server-only";
-import { NativeAuthResponseSchema, NativeSessionSchema, NativeSignInInputSchema, type NativeSession } from "@account-book/contracts";
+import { NativeAuthResponseSchema, NativeSessionSchema, NativeSignInInputSchema, ReminderScopeSchema, type NativeSession, type ReminderScope } from "@account-book/contracts";
+import { hashSessionSelector } from "../security/session-selector.js";
 import { AuthProviderError, type AuthProviderPort } from "../auth/auth-provider-port.js";
 import { EmailAuthServiceError, verifiedPair } from "../auth/email-auth-service.js";
 import { CoreBoundaryError, coreFailure, coreJson } from "../core/http-boundary.js";
@@ -13,6 +14,8 @@ export type NativeAuthDependencies = Readonly<{
   provider: Pick<AuthProviderPort, "signInWithPassword" | "signOut">;
   sessions: Pick<SessionService, "create" | "resolve" | "refresh" | "revokeCurrent" | "markRevocationPending">;
   limiter: NativeRateLimitPort;
+  reminderProviderPolicy: string | undefined;
+  reminderAllowed(digest: Uint8Array, expected: ReminderScope): Promise<boolean>;
 }>;
 
 /** @param value 서버 전용 세션의 공개 가능한 일부. 명시한 필드만 새 객체로 복사한다. */
@@ -31,6 +34,17 @@ export class NativeAuthController {
       const selector = nativeBoundary(operation, request, this.deps.origin);
       await this.limit(operation, "global", "all");
       if (operation === "signIn") return await this.signIn(request);
+      if (operation === "reminderAuthority") {
+        const expected = ReminderScopeSchema.safeParse(await nativeBody(request));
+        if (!expected.success) throw new CoreBoundaryError("AUTH_INVALID_CREDENTIALS", 400);
+        // GoTrue may retain rows for sessions it would reject on refresh. Never refresh in a reminder.
+        if (this.deps.reminderProviderPolicy !== "verified-no-refresh-only-expiry-v1")
+          throw new CoreBoundaryError("AUTH_PROVIDER_UNAVAILABLE", 503);
+        const digest = hashSessionSelector(selector!);
+        await this.limit(operation, "identity", Buffer.from(digest).toString("hex"));
+        const allowed = await this.deps.reminderAllowed(digest, expected.data);
+        return coreJson({allowed});
+      }
       if (operation !== "session") {
         const body = await nativeBody(request);
         if (body === null || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 0) throw new CoreBoundaryError("AUTH_INVALID_CREDENTIALS", 400);

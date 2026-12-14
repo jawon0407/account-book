@@ -6,11 +6,20 @@ import InvalidRecoveryLinkPage from "../../app/(auth)/forgot-password/invalid-li
 
 afterEach(cleanup);
 
-it("shows an absent account as an error without a false delivery success", async () => {
-  render(<PasswordResetRequestForm submit={async () => { throw { code: "AUTH_ACCOUNT_NOT_FOUND" }; }} />);
+it("submits the registration name only when provided", async () => {
+  const submit = vi.fn(async () => {});
+  render(<PasswordResetRequestForm submit={submit} />);
+  fireEvent.change(screen.getByLabelText("가입 이름"), {target:{value:"  테스트  "}});
+  fireEvent.change(screen.getByLabelText("이메일"), {target:{value:"synthetic@example.test"}});
+  fireEvent.click(screen.getByRole("button",{name:"재설정 링크 받기"}));
+  await waitFor(() => expect(submit).toHaveBeenCalledWith({email:"synthetic@example.test",name:"테스트"}));
+});
+
+it("shows a service outage without claiming that mail was delivered", async () => {
+  render(<PasswordResetRequestForm submit={async () => { throw { code: "AUTH_PROVIDER_UNAVAILABLE" }; }} />);
   fireEvent.change(screen.getByLabelText("이메일"), { target: { value: "absent@example.test" } });
   fireEvent.click(screen.getByRole("button", { name: "재설정 링크 받기" }));
-  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("존재하지 않는 계정"));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("잠시 후 다시 시도"));
   expect(screen.queryByText(/메일을 보냈어요/u)).toBeNull();
 });
 

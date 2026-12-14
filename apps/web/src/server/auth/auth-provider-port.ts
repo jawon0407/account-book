@@ -71,7 +71,7 @@ export interface AuthProviderPort {
    * @returns 메일 인증 필요 여부 또는 인증된 서버 토큰 쌍.
    * @throws 고정 코드의 AuthProviderError.
    */
-  signUp(input: SignUpInput, redirectUrl: URL, codeChallenge: string): Promise<EmailAuthResult>;
+  signUp(input: SignUpInput, redirectUrl: URL, codeChallenge: string, registrationTicket?: string): Promise<EmailAuthResult>;
   /**
    * Exchanges email credentials for one verified provider session.
    * @param input - Validated email and password input.

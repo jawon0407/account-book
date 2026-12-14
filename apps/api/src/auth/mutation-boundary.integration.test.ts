@@ -611,7 +611,9 @@ describe("delegated financial mutation HTTP boundary", () => {
     const oversizedText = `{"memo":"${"x".repeat(DELEGATED_JSON_BODY_MAX_BYTES + 1 - framingBytes)}"}`;
     const oversizedBody = new TextEncoder().encode(oversizedText);
     expect(oversizedBody.byteLength).toBe(DELEGATED_JSON_BODY_MAX_BYTES + 1);
-    const signed = await signMutation({ body: oversizedBody });
+    // The signer now rejects oversized bodies too. Tamper after signing so this still
+    // proves that the HTTP parser rejects before the verifier sees the request.
+    const signed = await signMutation();
 
     const response = await app.inject({
       method: "POST",

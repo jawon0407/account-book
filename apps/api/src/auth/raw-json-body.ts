@@ -1,4 +1,4 @@
-import { DELEGATED_JSON_BODY_MAX_BYTES } from "@account-book/contracts/internal-api";
+import { DELEGATED_JSON_BODY_MAX_BYTES, DELEGATED_PURCHASE_JSON_BODY_MAX_BYTES, delegatedJsonBodyLimit } from "@account-book/contracts/internal-api";
 import type { FastifyInstance } from "fastify";
 
 /**
@@ -17,6 +17,13 @@ function invalidRequestError(): Error & { statusCode: number } {
  * @remarks 본문 해석 실패는 파서 콜백의 done으로 전달하며 원문을 응답하거나 기록하지 않는다.
  */
 export function registerRawJsonBody(server: FastifyInstance): void {
+  // Route-local streaming limits keep every other parser's pre-buffering ceiling unchanged.
+  server.addHook("onRoute", route => {
+    if ((route.method === "POST" && route.url === "/v1/purchase-groups") ||
+        (route.method === "PATCH" && route.url === "/v1/purchase-groups/:id")) {
+      route.bodyLimit = Math.min(route.bodyLimit ?? DELEGATED_PURCHASE_JSON_BODY_MAX_BYTES, DELEGATED_PURCHASE_JSON_BODY_MAX_BYTES);
+    }
+  });
   server.removeContentTypeParser("application/json");
   server.addContentTypeParser(
     "application/json",
@@ -36,6 +43,9 @@ export function registerRawJsonBody(server: FastifyInstance): void {
     (request, body, done) => {
       try {
         if (!Buffer.isBuffer(body)) return done(invalidRequestError());
+        if (body.byteLength > delegatedJsonBodyLimit(request.method, request.raw.url ?? "")) {
+          return done(Object.assign(new Error("DELEGATED_REQUEST_INVALID"), { statusCode: 413 }));
+        }
         const bytes = new Uint8Array(body);
         // Fatal decoding rejects malformed UTF-8 instead of replacing its bytes.
         const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);

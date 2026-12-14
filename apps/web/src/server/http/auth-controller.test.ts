@@ -273,13 +273,24 @@ describe("public account recovery and duplicate signup", () => {
     expect(response.headers.get("Set-Cookie")).not.toContain("__Host-ab_interaction=");
   });
 
-  it("rejects an absent email before requesting a reset message", async () => {
+  it("acknowledges an absent email with the same budget and interaction cookies without sending mail", async () => {
     const subject = setup({ accountAccess: { check: vi.fn(async () => "absent") } });
     const response = await subject.controller.passwordResetRequest!(request("/api/auth/password/reset-request", { method: "POST", body: JSON.stringify({ email: "person@example.test" }) }));
-    expect(response.status).toBe(404);
-    expect(await response.json()).toMatchObject({ code: "AUTH_ACCOUNT_NOT_FOUND", retryable: false });
-    expect(subject.recovery.start).not.toHaveBeenCalled();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ accepted: true });
+    expect(subject.recovery.start).toHaveBeenCalledTimes(1); // the common service owns the delivery gate
     expect(response.headers.get("Set-Cookie")).toContain("__Host-ab_auth_budget=");
+    expect(response.headers.get("Set-Cookie")).toContain("__Host-ab_interaction=");
+  });
+  it("passes an optional registration name through the same public receipt for existing and missing accounts", async () => {
+    for (const presence of ["present","absent"]) {
+      const subject=setup({accountAccess:{check:vi.fn(async()=>presence)}});
+      const response=await subject.controller.passwordResetRequest!(request("/api/auth/password/reset-request",{method:"POST",body:JSON.stringify({email:"person@example.test",name:"가상이름"})}));
+      expect(response.status).toBe(200); expect(await response.json()).toEqual({accepted:true});
+      expect(subject.recovery.start).toHaveBeenCalledWith("person@example.test",expect.any(Object),"가상이름");
+      expect(response.headers.get("Set-Cookie")).toContain("__Host-ab_interaction=");
+      expect(response.headers.get("Set-Cookie")).not.toContain("__Host-ab_session=");
+    }
   });
 
   it.each(["signUp", "passwordResetRequest"])("fails %s closed when lookup is unavailable or rate limited", async (operation) => {

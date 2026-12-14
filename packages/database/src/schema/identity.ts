@@ -13,6 +13,7 @@ export const profiles = appIdentity.table("users", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  nativeSignupProfileEligible: boolean("native_signup_profile_eligible").notNull().default(false),
   residenceCountry: text("residence_country"),
   residenceRequiredAtSignup: boolean("residence_required_at_signup").notNull().default(true),
 },

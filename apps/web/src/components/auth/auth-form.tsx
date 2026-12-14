@@ -218,10 +218,12 @@ export function SignUpForm(props: CredentialsFormProps<SignUpInput>) {
 /**
  * 비밀번호 복구 메일을 요청하는 이메일 입력 폼이다.
  * @param props - submit({email})은 요청 Promise, onSuccess는 요청 수락 후 실행할 선택 callback이다.
- * @returns 이메일 폼과 상태 안내. 서버의 미가입 오류는 사용자 승인 정책에 따라 표시한다.
+ * @returns 이름·이메일 폼과 요청 접수 안내. 명단 일치나 메일 전달 성공을 단정하지 않는다.
  */
 export function PasswordResetRequestForm({ submit, onSuccess }: SingleFormProps<PasswordResetRequestInput>) {
   const emailRef = useRef<HTMLInputElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const [nameError, setNameError] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const isPending = feedback?.kind === "pending";
@@ -236,8 +238,13 @@ export function PasswordResetRequestForm({ submit, onSuccess }: SingleFormProps<
   async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     if (isPending) return;
-    const parsed = PasswordResetRequestInputSchema.safeParse({ email: new FormData(event.currentTarget).get("email") });
+    const fields = new FormData(event.currentTarget);
+    const name = fields.get("name");
+    const parsed = PasswordResetRequestInputSchema.safeParse({ email: fields.get("email"), ...(name ? { name } : {}) });
     if (!parsed.success) {
+      if (parsed.error.issues[0]?.path[0] === "name") {
+        setNameError(true); nameRef.current?.focus(); return;
+      }
       const message = "올바른 이메일 주소를 입력해 주세요.";
       setError(message);
       setFeedback({ kind: "error", message });
@@ -248,7 +255,7 @@ export function PasswordResetRequestForm({ submit, onSuccess }: SingleFormProps<
     setFeedback({ kind: "pending", message: "재설정 안내를 준비하고 있어요." });
     try {
       await submit(parsed.data);
-      setFeedback({ kind: "success", message: "재설정 메일 발송을 요청했어요. 받은 편지함과 스팸함을 확인해 주세요. 소셜로 가입했다면 해당 소셜 로그인을 이용할 수도 있어요." });
+      setFeedback({ kind: "success", message: "입력한 정보가 일치하면 가입한 이메일로 재설정 링크를 보내요. 받은 편지함과 스팸함을 확인해 주세요." });
       onSuccess?.();
     } catch (caught) {
       setFeedback({ kind: "error", message: safeErrorMessage(caught) });
@@ -258,6 +265,11 @@ export function PasswordResetRequestForm({ submit, onSuccess }: SingleFormProps<
   return (
     <form className="auth-form" method="post" noValidate onSubmit={(event) => void handleSubmit(event)}>
       <noscript>안전한 인증을 위해 JavaScript를 켜고 페이지를 다시 열어 주세요.</noscript>
+      <div className="field-group">
+        <label htmlFor="reset-request-name">가입 이름</label>
+        <input id="reset-request-name" name="name" autoComplete="name" maxLength={50} ref={nameRef} aria-describedby="reset-name-hint" aria-invalid={nameError || undefined} onChange={() => setNameError(false)} />
+        <p id="reset-name-hint">{nameError ? "가입할 때 입력한 이름을 확인해 주세요." : "가입할 때 이름을 등록했다면 입력해 주세요. 등록하지 않았다면 비워 두세요."}</p>
+      </div>
       <div className="field-group">
         <label htmlFor="reset-request-email">이메일</label>
         <input aria-describedby={error === null ? undefined : "reset-request-email-error"} aria-invalid={error === null ? undefined : true} autoComplete="email" id="reset-request-email" name="email" onChange={() => setError(null)} ref={emailRef} type="email" />

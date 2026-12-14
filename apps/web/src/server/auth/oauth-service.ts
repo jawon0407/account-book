@@ -288,6 +288,15 @@ export class OAuthService {
    * @throws 재사용·만료·불일치·제공자 실패의 고정 코드.
    */
   public async complete(callback: OAuthCallback, context: OAuthCompleteContext): Promise<OAuthResult> {
+    const proof = await this.completeProof(callback, context);
+    if ("status" in proof) return proof;
+    const { pair, returnPath } = proof;
+    const created = await this.sessions.create(pair, postProviderTime(this.clock));
+    return { selector: created.selector, user: pair.user, accessTokenExpiresAt: created.accessTokenExpiresAt, absoluteExpiresAt: created.absoluteExpiresAt, returnPath };
+  }
+
+  /** Validates one provider proof without creating a session; native handoff keeps tokens server-side. */
+  public async completeProof(callback: OAuthCallback, context: OAuthCompleteContext): Promise<{ status: "sign_in_required" } | { pair: AuthTokenPair; returnPath: "/app" | "/settings/security" }> {
     try {
       const provider = AuthProviderSchema.safeParse(callback?.provider);
       if (!provider.success || !validDate(context?.now)) return fail();
@@ -306,8 +315,7 @@ export class OAuthService {
       // 가입은 Supabase의 동일 신원 재사용 결과와 무관하게 별도 로그인으로 이어진다.
       // 가입 시각·이메일·프로필로 기존 계정 여부를 추정하거나 앱 세션을 발급하지 않는다.
       if (record.intent === "sign_up") return { status: "sign_in_required" };
-      const created = await this.sessions.create({ accessToken: pair.accessToken, refreshToken: pair.refreshToken, userId: pair.userId, supabaseSessionId: pair.supabaseSessionId, issuedAtSeconds: pair.issuedAtSeconds, accessTokenExpiresAt: pair.accessTokenExpiresAt }, completedAt);
-      return { selector: created.selector, user: pair.user, accessTokenExpiresAt: created.accessTokenExpiresAt, absoluteExpiresAt: created.absoluteExpiresAt, returnPath: record.returnPath };
+      return { pair, returnPath: record.returnPath };
     } catch (error) {
       if (error instanceof OAuthServiceError || error instanceof AuthProviderError) return providerFailure(error);
       return fail();

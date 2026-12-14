@@ -1,47 +1,33 @@
 import { useRef, useState, useSyncExternalStore } from "react";
-import { Text } from "react-native";
-import { residenceCountries, zonesForCountry } from "@account-book/contracts";
+import { Text } from "./app-typography";
+import {
+  initialResidence,
+  ResidenceFields,
+  validResidence,
+  type Residence,
+} from "./residence-fields";
 import type { ManualWorkspace } from "../ledger/manual-workspace";
-import { Action, ChoiceField, Field, FormPage } from "./form-controls";
+import { Action, Field, FormPage } from "./form-controls";
 import { manualError } from "./manual-error";
 import { common } from "./theme";
 
-const countryOptions = [
-  { id: null, name: "국가 선택" },
-  ...residenceCountries.map(({ code, name }) => ({ id: code, name })),
-];
-type Residence = { country: string | null; zone: string | null };
 type SaveTarget = "nickname" | "residence";
 
 /** 닉네임과 장부 거주 기준을 각각 명시적으로 저장한다. */
 export function ResidenceScreen({ workspace }: { workspace: ManualWorkspace }) {
   const state = useSyncExternalStore(workspace.subscribe, workspace.snapshot);
-  const [residence, setResidence] = useState<Residence | null>(null);
+  const [chosen, setChosen] = useState<Residence | null>(null);
+  const residence =
+    chosen ??
+    initialResidence(state.profile?.residenceCountry, state.profile?.ledgerTimeZone);
   const [nicknameDraft, setNickname] = useState<string | null>(null);
   const [saving, setSaving] = useState<SaveTarget | null>(null);
   const inFlight = useRef(false);
   const [error, setError] = useState<{ target: SaveTarget; message: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const disabled = saving !== null || state.loading || !state.profile;
+  const residenceDisabled = disabled || !!state.error;
   const nickname = nicknameDraft ?? state.profile?.nickname ?? "";
-  const savedCountry = state.profile?.residenceCountry ?? null;
-  const country = residence ? residence.country : savedCountry;
-  const zones = zonesForCountry(country ?? "");
-  const storedZone = state.profile?.ledgerTimeZone ?? "";
-  const zone = residence
-    ? residence.zone
-    : zones.includes(storedZone)
-      ? storedZone
-      : null;
-  const residenceReady = !!(country && zone && zones.includes(zone));
-
-  function selectCountry(next: string | null) {
-    const nextZones = zonesForCountry(next ?? "");
-    setResidence({
-      country: next,
-      zone: nextZones.length === 1 ? nextZones[0] ?? null : null,
-    });
-  }
 
   async function save(target: SaveTarget, change: () => Promise<void>) {
     if (disabled || inFlight.current) return;
@@ -65,9 +51,15 @@ export function ResidenceScreen({ workspace }: { workspace: ManualWorkspace }) {
   return (
     <FormPage>
       <Action
-        label="입력으로 돌아가기"
+        label={
+          state.residenceReturnTo === "collector"
+            ? "알림 설정으로 돌아가기"
+            : state.residenceReturnTo === "manual"
+              ? "입력으로 돌아가기"
+              : "이전 화면으로 돌아가기"
+        }
         secondary
-        action={() => workspace.open("manual")}
+        action={() => workspace.returnFromResidence()}
       />
       <Text accessibilityRole="header" style={common.title}>
         닉네임
@@ -116,37 +108,43 @@ export function ResidenceScreen({ workspace }: { workspace: ManualWorkspace }) {
         계산하지 않아요.
       </Text>
       <Text style={common.secondary}>
-        현재: {state.profile?.ledgerTimeZone ?? "아직 설정하지 않았어요"}
+        현재:{" "}
+        {state.loading
+          ? "설정 확인 중…"
+          : !state.profile
+            ? "설정 정보를 확인하지 못했어요"
+            : (state.profile.ledgerTimeZone ?? "아직 설정하지 않았어요")}
       </Text>
-      <ChoiceField
-        label="거주 국가"
-        value={country}
-        options={countryOptions}
-        disabled={disabled}
-        onChange={selectCountry}
-      />
-      {zones.length > 1 ? (
-        <ChoiceField
-          label="거주 지역 시간대"
-          value={zone}
-          options={[
-            { id: null, name: "지역 선택" },
-            ...zones.map((id) => ({ id, name: id })),
-          ]}
-          disabled={disabled}
-          onChange={(next) => setResidence({ country, zone: next })}
-        />
-      ) : zones.length === 1 ? (
-        <Text style={common.secondary}>선택한 시간대: {zones[0]}</Text>
+      {state.error ? (
+        <>
+          <Text accessibilityRole="alert" style={common.error}>
+            설정 정보를 불러오지 못했어요. 연결을 확인하고 다시 불러와 주세요.
+          </Text>
+          <Action
+            label="설정 정보 다시 불러오기"
+            secondary
+            disabled={state.loading || saving !== null}
+            action={() => {
+              void workspace.load();
+            }}
+          />
+        </>
       ) : null}
+      <ResidenceFields
+        value={residence}
+        onChange={setChosen}
+        disabled={residenceDisabled}
+      />
       <Action
         label={
           saving === "residence" ? "설정 확인 중…" : "이 거주 기준으로 저장"
         }
-        disabled={disabled || !residenceReady}
+        disabled={residenceDisabled || !validResidence(residence)}
         action={() => {
-          if (country && zone && residenceReady)
-            void save("residence", () => workspace.setResidence(zone, country));
+          if (!residenceDisabled && validResidence(residence))
+            void save("residence", () =>
+              workspace.setResidence(residence.zone, residence.country),
+            );
         }}
       />
       {error?.target === "residence" ? (

@@ -11,7 +11,7 @@ const userId = "11111111-1111-4111-8111-111111111111";
 const deviceId = "22222222-2222-4222-8222-222222222222";
 const token = "A".repeat(43), nextToken = "B".repeat(42) + "A";
 const credentials = { email: "person@example.test", password: "synthetic-password", deviceId };
-const paths = { signIn: "sign-in", session: "session", refresh: "session/refresh", signOut: "sign-out" };
+const paths = { signIn: "sign-in", session: "session", refresh: "session/refresh", signOut: "sign-out", reminderAuthority: "reminder-authority" };
 
 /** 합성 입력만 쓰며 provider token과 앱 자격 증명을 구분한다. */
 function setup() {
@@ -21,6 +21,8 @@ function setup() {
   const resolved = { ...pair, sessionId: "44444444-4444-4444-8444-444444444444", clientChannel: "android" as const, deviceId, rotationVersion: 0 };
   const deps = {
     origin, now: () => now,
+    reminderAllowed: vi.fn(async () => true),
+    reminderProviderPolicy: "verified-no-refresh-only-expiry-v1" as string | undefined,
     provider: { signInWithPassword: vi.fn(async () => pair), signOut: vi.fn(async () => undefined) },
     sessions: { create: vi.fn(async () => ({ selector: token, sessionId: resolved.sessionId, userId, accessTokenExpiresAt: pair.accessTokenExpiresAt, absoluteExpiresAt: new Date(now.getTime() + 86400_000) })),
       resolve: vi.fn(async () => resolved), refresh: vi.fn(async () => ({ status: "refreshed" as const, selector: nextToken })),
@@ -41,6 +43,33 @@ function request(operation: NativeOperation, options: { headers?: HeadersInit; b
 }
 
 describe("native authentication HTTP controller", () => {
+  it.each([undefined,"inactivity-on-refresh","true"])("withholds the verdict for unverified provider policy %s even if the provider row survives", async policy => {
+    const {subject,deps} = setup();
+    deps.reminderProviderPolicy = policy;
+    const response = await subject.handle("reminderAuthority",request("reminderAuthority",{
+      body:JSON.stringify({userId,deviceId,collectorVersion:1,consentVersion:2})}));
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({code:"AUTH_PROVIDER_UNAVAILABLE"});
+    expect(deps.reminderAllowed).not.toHaveBeenCalled();
+    expect(deps.sessions.refresh).not.toHaveBeenCalled();
+  });
+  it("returns only the private reminder verdict, without opening or rotating provider credentials", async () => {
+    const {subject,deps} = setup();
+    const scope = {userId,deviceId,collectorVersion:1,consentVersion:2};
+    const response = await subject.handle("reminderAuthority", request("reminderAuthority", {body:JSON.stringify(scope)}));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({allowed:true});
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect(deps.sessions.resolve).not.toHaveBeenCalled();
+    expect(deps.sessions.refresh).not.toHaveBeenCalled();
+    deps.reminderAllowed.mockResolvedValue(false);
+    expect(await (await subject.handle("reminderAuthority", request("reminderAuthority", {body:JSON.stringify(scope)}))).json()).toEqual({allowed:false});
+    for (const options of [{body:JSON.stringify({...scope,amount:5000})},{body:JSON.stringify({...scope,consentVersion:0})},
+      {headers:{cookie:"a=b"}},{method:"GET"},{url:new URL("/api/native/auth/reminder-authority?x=y",origin).href}]) {
+      expect((await subject.handle("reminderAuthority", request("reminderAuthority",options))).status).toBeGreaterThanOrEqual(400);
+    }
+    expect(deps.reminderAllowed).toHaveBeenCalledTimes(2);
+  });
   it("signs in with verified email and returns no cookies or provider credentials", async () => {
     const { subject, deps } = setup();
     const response = await subject.handle("signIn", request("signIn"));

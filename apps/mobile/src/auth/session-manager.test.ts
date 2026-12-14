@@ -6,8 +6,10 @@ import {
   type SessionStorage,
 } from "./session-manager";
 import { ClientError } from "../api/client-error";
+import { preparedTabsFor } from "../ledger/prepared-tab-store";
 import { NativeLedgerClient } from "../api/native-ledger-client";
 import { NativeCollectorClient } from "../api/native-collector-client";
+import { NativeNotificationClient } from "../api/native-notification-client";
 
 const deviceId = "22222222-2222-4222-8222-222222222222";
 const userId = "11111111-1111-4111-8111-111111111111";
@@ -32,6 +34,7 @@ function fixture() {
     }),
   };
   const client = {
+    notifications: new NativeNotificationClient(async () => { throw new Error("Unused notification transport"); }),
     collector: new NativeCollectorClient(async () => {
       throw new Error("Unused collector test transport");
     }),
@@ -41,6 +44,7 @@ function fixture() {
     origin: "https://ledger.example",
     signIn: vi.fn(async () => response),
     session: vi.fn(async () => response.session),
+    reminderAuthority: vi.fn(async () => ({allowed:false})),
     refresh: vi.fn(async () => ({
       ...response,
       sessionToken: "B".repeat(42) + "A",
@@ -60,6 +64,47 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
+
+it("discards read-only page results when a write may have committed without a valid response", async () => {
+  const { manager, client } = fixture();
+  await manager.restore();
+  await manager.signIn("sample@example.test", "synthetic-password");
+  const store = preparedTabsFor(manager.snapshot());
+  await store.load("home", async () => 5);
+  const write = vi.spyOn(client.ledger, "createTransaction").mockRejectedValue(new ClientError("INVALID_RESPONSE", 200));
+  await expect(manager.createTransaction({} as never)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  expect(write).toHaveBeenCalledOnce();
+  expect(store.peek("home")).toBeUndefined();
+});
+
+it("keeps ordinary profile and collector reads available when reminder maintenance fails",async()=>{
+  const f=fixture();
+  const broken=async()=>{throw new Error("synthetic vault failure");};
+  const hooks={all:vi.fn(async()=>{}),changed:vi.fn(broken),observe:vi.fn(broken),zone:vi.fn(broken)};
+  const manager=new SessionManager(f.client,f.storage,()=>deviceId,hooks);
+  await manager.restore();await manager.signIn("test@example.test","long-password-123");
+  const profile={id:userId,nickname:null,avatarObjectKey:null,signupProvider:"email" as const,
+    role:"member" as const,ledgerTimeZone:"Asia/Seoul",version:2,createdAt:"2026-01-01T00:00:00.000Z",updatedAt:"2026-01-01T00:00:00.000Z"};
+  vi.spyOn(f.client.ledger,"profile").mockResolvedValue(profile);
+  vi.spyOn(f.client.ledger,"updateProfile").mockResolvedValue(profile);
+  vi.spyOn(f.client.collector,"read").mockResolvedValue({state:"active_elsewhere",version:3});
+  vi.spyOn(f.client.collector,"readConsent").mockResolvedValue({state:"withdrawn",version:2,noticeVersion:"notification-background-v4"});
+  expect(await manager.profile()).toEqual(profile);
+  expect(await manager.updateProfile({ledgerTimeZone:"Asia/Seoul",expectedVersion:1})).toEqual(profile);
+  expect(await manager.collectorState()).toMatchObject({state:"active_elsewhere"});
+  expect(await manager.notificationConsent()).toMatchObject({state:"withdrawn"});
+  expect(hooks.zone).toHaveBeenCalledWith(userId,deviceId,"Asia/Seoul",2);
+  expect(hooks.observe.mock.calls).toEqual([[userId,deviceId,true,3,false],[userId,deviceId,false,2,false]]);
+  expect(manager.snapshot().status).toBe("ready");
+});
+
+it("does not dispatch a queued notification write or lookup after capture stops",async()=>{
+  const f=fixture();await f.manager.restore();await f.manager.signIn("test@example.test","long-password-123");
+  const create=vi.spyOn(f.client.notifications,"create"),get=vi.spyOn(f.client.notifications,"get");
+  await expect(f.manager.createNotification({} as never,()=>false)).rejects.toMatchObject({code:"SESSION_CHANGED"});
+  await expect(f.manager.notificationReceipt(userId,()=>false)).rejects.toMatchObject({code:"SESSION_CHANGED"});
+  expect(create).not.toHaveBeenCalled();expect(get).not.toHaveBeenCalled();
+});
 
 describe("secure native session lifecycle", () => {
   it("blocks the ledger when foreground validation fails", async () => {

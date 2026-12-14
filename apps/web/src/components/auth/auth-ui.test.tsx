@@ -180,7 +180,7 @@ describe("authentication forms", () => {
     render(<PasswordResetRequestForm submit={async () => undefined} />);
     await user.type(screen.getByLabelText("이메일"), "person@example.test");
     await user.click(screen.getByRole("button", { name: "재설정 링크 받기" }));
-    expect(screen.getByRole("status").textContent).toContain("재설정 메일 발송을 요청했어요");
+    expect(screen.getByRole("status").textContent).toContain("입력한 정보가 일치하면");
     cleanup();
 
     render(<PasswordUpdateForm submit={async () => undefined} />);

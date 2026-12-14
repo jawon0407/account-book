@@ -25,6 +25,22 @@ export class SessionPersistence {
     private readonly createDeviceId: () => string,
   ) {}
 
+  /** Noninteractive reads never create an installation, clean storage or rotate an app login. */
+  public async peekExisting(): Promise<NativeAuthResponse | null> {
+    const device = NativeDeviceIdSchema.safeParse(await this.storage.get(DEVICE_KEY));
+    if (!device.success) return null;
+    return this.readBound(device.data, await this.storage.get(SESSION_KEY));
+  }
+
+  private readBound(deviceId: string, raw: string | null): NativeAuthResponse | null {
+    if (raw === null) return null;
+    try {
+      const saved = StoredSession.safeParse(JSON.parse(raw));
+      if (!saved.success || saved.data.origin !== this.origin || saved.data.session.deviceId !== deviceId) return null;
+      return { sessionToken: saved.data.sessionToken, session: saved.data.session };
+    } catch { return null; }
+  }
+
   /** 저장된 값은 서버 검증 전의 후보일 뿐이다. 기기 키를 재생성한 경우에는 복원을 허용하지 않는다. */
   public async load(): Promise<{
     deviceId: string;
@@ -41,28 +57,8 @@ export class SessionPersistence {
     const raw = await this.storage.get(SESSION_KEY);
     if (raw === null)
       return { deviceId, credential: null, needsCleanup: false };
-    let candidate: unknown;
-    try {
-      candidate = JSON.parse(raw);
-    } catch {
-      candidate = null;
-    }
-    const saved = StoredSession.safeParse(candidate);
-    if (
-      !existing.success ||
-      !saved.success ||
-      saved.data.origin !== this.origin ||
-      saved.data.session.deviceId !== deviceId
-    )
-      return { deviceId, credential: null, needsCleanup: true };
-    return {
-      deviceId,
-      credential: {
-        sessionToken: saved.data.sessionToken,
-        session: saved.data.session,
-      },
-      needsCleanup: false,
-    };
+    const credential = existing.success ? this.readBound(deviceId, raw) : null;
+    return { deviceId, credential, needsCleanup: !credential };
   }
 
   /** @param response 검증된 불투명 앱 세션. 이메일/비밀번호·금융 기록은 저장하지 않는다. */

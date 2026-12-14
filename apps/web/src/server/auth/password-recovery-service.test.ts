@@ -162,7 +162,7 @@ function setup() {
     }),
   };
   expect(PasswordRecoveryService).toBeTypeOf("function");
-  const service = new PasswordRecoveryService!(repository, provider, keyring, () => transactionId, () => verifier);
+  const service = new PasswordRecoveryService!(repository, provider, keyring, { permitsRecovery: async () => true }, () => transactionId, () => verifier);
   const context = { passwordResetRedirectUrl: new URL("https://app.example.test/auth/recovery"), interactionSelector: interaction, now };
   return { repository, provider, service, context };
 }
@@ -202,6 +202,15 @@ describe("PasswordRecoveryService", () => {
     const absentResult = await absent.service.start("absent@example.test", absent.context);
     expect(absentResult).toEqual(presentResult);
     expect(absentResult).toEqual({ accepted: true });
+  });
+  it("does not disclose a deliverable address when only the mail provider is unavailable", async () => {
+    const subject = setup(), warning = vi.spyOn(process,"emitWarning").mockImplementation(() => {});
+    try {
+      subject.provider.requestFailure = new AuthProviderError("AUTH_PROVIDER_UNAVAILABLE");
+      await expect(subject.service.start("synthetic@example.test",subject.context)).resolves.toEqual({accepted:true});
+      expect(warning).toHaveBeenCalledOnce();
+      expect(JSON.stringify(warning.mock.calls)).not.toContain("synthetic@example.test");
+    } finally { warning.mockRestore(); }
   });
 
   it("claims before exchange, encrypts one canonical credential pair, and clears the verifier", async () => {

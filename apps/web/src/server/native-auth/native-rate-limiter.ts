@@ -2,12 +2,14 @@ import { createHmac } from "node:crypto";
 import type { NativeRateOperation, NativeRateLimitPort, NativeRateScope } from "./native-types.js";
 
 type Query = (text: string, values: unknown[]) => Promise<{ rows: unknown[] }>;
-const globalBudgets: Record<NativeRateOperation, number> = { signIn: 120, session: 1200, refresh: 600, signOut: 600, ledgerRead: 1200, ledgerWrite: 600 };
+const globalBudgets: Record<NativeRateOperation, number> = { signIn: 120, session: 1200, refresh: 600, signOut: 600, reminderAuthority: 600, ledgerRead: 1200, ledgerWrite: 600, entryStart: 60, entryRedeem: 120, entryBrowser: 120 };
 
 /** @param operation 서버 작업. @param scope 서버 제한 단위. 허용 조합만 받아 SQL 매개변수를 결정한다. */
 function budget(operation: NativeRateOperation, scope: NativeRateScope): { seconds: number; limit: number } {
   if (!Object.hasOwn(globalBudgets, operation)) throw new Error("NATIVE_RATE_INVALID");
   if (scope === "global") return { seconds: 60, limit: globalBudgets[operation] };
+  if (operation === "entryStart" && scope === "email") return { seconds: 600, limit: 3 };
+  if ((operation === "entryStart" || operation === "entryRedeem") && scope === "device") return { seconds: 600, limit: 20 };
   if (operation === "signIn" && scope === "email") return { seconds: 600, limit: 6 };
   if (operation === "signIn" && scope === "device") return { seconds: 600, limit: 30 };
   if (operation !== "signIn" && scope === "identity") return { seconds: 60, limit: operation === "session" || operation === "ledgerRead" ? 60 : operation === "ledgerWrite" ? 30 : 10 };

@@ -16,7 +16,7 @@ const auth = {
 const state = {
   version: 1,
   state: "granted",
-  noticeVersion: "notification-access-v1",
+  noticeVersion: "notification-background-v4",
 };
 const input = { action: "withdraw" as const, expectedVersion: 1 };
 const json = (body: unknown, status = 200) =>

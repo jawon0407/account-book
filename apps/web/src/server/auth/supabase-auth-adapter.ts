@@ -73,7 +73,7 @@ export class SupabaseAuthAdapter implements AuthProviderPort {
    * @returns 메일 인증 필요 여부 또는 인증된 서버 토큰 쌍.
    * @throws 고정 코드의 AuthProviderError.
    */
-  public async signUp(input: SignUpInput, redirectUrl: URL, codeChallenge: string): Promise<EmailAuthResult> {
+  public async signUp(input: SignUpInput, redirectUrl: URL, codeChallenge: string, registrationTicket?: string): Promise<EmailAuthResult> {
     try {
       const parsed = SignUpInputSchema.safeParse(input);
       if (!parsed.success) return fail("AUTH_INVALID_CREDENTIALS");
@@ -81,6 +81,7 @@ export class SupabaseAuthAdapter implements AuthProviderPort {
       const body = {
         email: parsed.data.email,
         password: parsed.data.password,
+        ...(registrationTicket === undefined ? {} : { data: { account_book_registration: registrationTicket } }),
         code_challenge: challenge(codeChallenge),
         code_challenge_method: "s256",
       };

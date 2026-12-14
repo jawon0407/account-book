@@ -63,7 +63,8 @@ it("exposes only the owner's currently verified email through the narrow app_api
 });
 
 it("sets the first residence explicitly and changes nickname/timezone in one version", async () => {
-  const user = await seedUser(db.admin);
+  // Real pre-migration account: legacy clients can still edit without fabricating a country.
+  const user = EXISTING_USER;
   expect(await db.profiles.get(user)).toMatchObject({ ledgerTimeZone: null, version: 1 });
   expect(await db.profiles.update(user, { expectedVersion: 1, nickname: "합성 이름", ledgerTimeZone: "Asia/Seoul" }))
     .toMatchObject({ nickname: "합성 이름", ledgerTimeZone: "Asia/Seoul", version: 2 });
@@ -75,17 +76,17 @@ it("sets the first residence explicitly and changes nickname/timezone in one ver
 });
 it("keeps unchanged settings without duplicate history and rejects competing versions atomically", async () => {
   const user = await seedUser(db.admin);
-  await db.profiles.update(user, { expectedVersion: 1, ledgerTimeZone: "Asia/Seoul" });
-  await db.profiles.update(user, { expectedVersion: 2, ledgerTimeZone: "asia/seoul" });
+  await db.profiles.update(user, { expectedVersion: 1, residenceCountry:"KR", ledgerTimeZone: "Asia/Seoul" });
+  await db.profiles.update(user, { expectedVersion: 2, residenceCountry:"KR", ledgerTimeZone: "Asia/Seoul" });
   expect((await db.admin.query('select * from "user".ledger_time_history where user_id=$1', [user])).rowCount).toBe(1);
-  const results = await Promise.allSettled(["UTC", "America/Los_Angeles"].map(ledgerTimeZone => db.profiles.update(user, { expectedVersion: 3, ledgerTimeZone })));
+  const results = await Promise.allSettled([["GB","Europe/London"], ["US","America/Los_Angeles"]].map(([residenceCountry,ledgerTimeZone]) => db.profiles.update(user, { expectedVersion: 3, residenceCountry,ledgerTimeZone })));
   expect(results.filter(x => x.status === "fulfilled")).toHaveLength(1);
   expect(results.find(x => x.status === "rejected")).toMatchObject({ reason: { code: "PROFILE_VERSION_CONFLICT" } });
   expect((await db.admin.query('select * from "user".ledger_time_history where user_id=$1', [user])).rowCount).toBe(2);
 });
 it("validates at repository entry and isolates owners/missing/deleted profiles", async () => {
   const user = await seedUser(db.admin), other = await seedUser(db.admin);
-  await db.profiles.update(user, { expectedVersion: 1, ledgerTimeZone: "UTC" });
+  await db.profiles.update(user, { expectedVersion: 1, residenceCountry:"GH", ledgerTimeZone: "Africa/Accra" });
   expect((await db.profiles.get(other)).ledgerTimeZone).toBeNull();
   await expect(db.profiles.update(user, { expectedVersion: 2, ledgerTimeZone: "invalid" })).rejects.toMatchObject({ code: "PROFILE_VALIDATION_FAILED" });
   expect((await db.profiles.get(user)).version).toBe(2);

@@ -530,13 +530,14 @@ export class AuthController {
       const input = parse(PasswordResetRequestInputSchema, await body(request));
       const budgetSelector = cookie(request, AUTH_BUDGET_COOKIE_NAME) ?? createSessionSelector();
       budgetCookie = serializedCookie(authBudgetCookie(budgetSelector, this.dependencies.secureCookies));
-      if (await this.dependencies.accountAccess.check(input.email, "password_reset", budgetSelector) === "absent") return fail("AUTH_ACCOUNT_NOT_FOUND", 404);
+      // Keep the browser/email/global budgets. Presence alone must not alter HTTP status or cookie shape.
+      await this.dependencies.accountAccess.check(input.email, "password_reset", budgetSelector);
       const selected = this.createInteractionSelector();
       await this.dependencies.recovery.start(input.email, {
         passwordResetRedirectUrl: new URL("/api/auth/password/callback", this.origin),
         interactionSelector: selected,
         now: safeNow(this.dependencies.now),
-      });
+      }, input.name);
       return json({ accepted: true }, 200, [budgetCookie, serializedCookie(interactionCookie(selected, this.dependencies.secureCookies))]);
     } catch (error) {
       const response = errorResponse(error);

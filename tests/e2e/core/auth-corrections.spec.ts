@@ -9,14 +9,13 @@ test("expired recovery callback remains public and removes provider query values
   await expect(page.getByRole("button", { name: "재설정 링크 받기" })).toBeVisible();
 });
 
-test("missing account receives a red error without a mail success claim", async ({ page }) => {
+test("missing account receives the same neutral receipt without a mail delivery claim", async ({ page }) => {
   await page.goto("/forgot-password");
   await page.getByLabel("이메일", { exact: true }).fill("absent@example.test");
   const response = page.waitForResponse((value) => value.url().endsWith("/api/auth/password/reset-request") && value.request().method() === "POST");
   await page.getByRole("button", { name: "재설정 링크 받기" }).click();
-  expect((await response).status()).toBe(404);
-  await expect(page.getByRole("main").getByRole("alert")).toContainText("존재하지 않는 계정이에요");
-  await expect(page.getByText("재설정 메일 발송을 요청했어요.", { exact: false })).toHaveCount(0);
+  expect((await response).status()).toBe(200);
+  await expect(page.getByText("입력한 정보가 일치하면", { exact: false })).toBeVisible();
 });
 
 test("duplicate email signup offers login and creates no session", async ({ page, context }) => {

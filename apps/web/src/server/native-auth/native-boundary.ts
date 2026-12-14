@@ -2,7 +2,7 @@ import { boundedJson, CoreBoundaryError } from "../core/http-boundary.js";
 import { nativeBearer, nativeRequestUrl } from "../security/native-request.js";
 import type { NativeOperation } from "./native-types.js";
 
-const paths: Record<NativeOperation, string> = { signIn: "sign-in", session: "session", refresh: "session/refresh", signOut: "sign-out" };
+const paths: Record<NativeOperation, string> = { signIn: "sign-in", session: "session", refresh: "session/refresh", signOut: "sign-out", reminderAuthority: "reminder-authority" };
 
 /** @param operation 라우트가 선택한 작업. @param request 외부 요청. @param origin 서버 canonical origin.
  * 브라우저 인증과 혼용을 막는다. 앱 진위/하드웨어 인증을 대신하지 않는다. */
