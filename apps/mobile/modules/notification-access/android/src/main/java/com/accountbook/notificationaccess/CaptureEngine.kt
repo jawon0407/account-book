@@ -17,17 +17,19 @@ class CaptureEngine(private val allowedSource: String = "com.kbstar.kbbank", pri
   private var verification = 0
   private var verificationDeadline = 0L
   private var startedAt = 0L
+  private var runId=java.util.UUID.randomUUID().toString()
   private var parsed = 0
   private var unrecognized = 0
   private var last: CashPreview? = null
   private val seen = HashSet<String>()
+  private val events = LinkedHashMap<String, CaptureEvent>()
 
   @Synchronized fun foreground(value: Boolean) { foreground = value; if (!value) stop() }
   @Synchronized fun connection(value: Boolean) { connected = value; if (!value) stop() }
   /** @param activityResumed 시작 시점의 실제 Activity 활성 상태. 팝업의 입력 초점과 구분한다.
    * 검증 전이므로 시작 의도만 만들며 아직 본문을 읽지 않는다. */
   @Synchronized fun begin(wallTime: Long = 0, activityResumed: Boolean = foreground): Int {
-    stop(); foreground = activityResumed; pending = foreground && connected; startedAt = wallTime; return epoch
+    stop(); runId=java.util.UUID.randomUUID().toString(); foreground = activityResumed; pending = foreground && connected; startedAt = wallTime; return epoch
   }
   /** 서버 조회 전에 네이티브 시계로 만료를 고정한다. 브리지 지연은 허용 시간을 늘리지 않는다. */
   @Synchronized fun beginVerification(expected: Int): Int {
@@ -48,9 +50,19 @@ class CaptureEngine(private val allowedSource: String = "com.kbstar.kbbank", pri
   }
   @Synchronized fun stop() {
     epoch = if (epoch == Int.MAX_VALUE) 0 else epoch + 1
-    pending = false; deadline = 0; verificationDeadline = 0; parsed = 0; unrecognized = 0; last = null; seen.clear()
+    pending = false; deadline = 0; verificationDeadline = 0; parsed = 0; unrecognized = 0; last = null; seen.clear(); events.clear()
   }
   @Synchronized fun snapshot(): CaptureSnapshot = CaptureSnapshot(allowed(), parsed, unrecognized, last)
+  /** @param expected 시작할 때 받은 세대. 조회 자체는 삭제하거나 UUID를 다시 생성하지 않는다. */
+  @Synchronized fun pendingEvents(expected: Int): List<CaptureEvent> {
+    if (expected != epoch || !allowed()) return emptyList()
+    return events.values.toList()
+  }
+  /** @param eventId 확인한 한 건만 제거한다. 서버 저장 여부는 이 메서드가 판단하지 않는다. */
+  @Synchronized fun acknowledge(expected: Int, eventId: String): Boolean {
+    if (expected != epoch || !allowed()) return false
+    return events.remove(eventId) != null
+  }
   private fun allowed(): Boolean {
     if (!foreground || !connected || deadline == 0L) return false
     if (elapsed() >= deadline) { stop(); return false }
@@ -64,8 +76,19 @@ class CaptureEngine(private val allowedSource: String = "com.kbstar.kbbank", pri
     if (id in seen) return
     if (seen.size >= 256) { stop(); return }
     seen.add(id)
-    val result = try { val (title, body) = content(); CashNotificationParser.parse(title, body, receivedAt) }
-      catch (_: Exception) { null }
-    if (result == null) unrecognized++ else { parsed++; last = result }
+    val decision = try { val (title, body) = content(); NotificationSourceParser.decide(source, title, body, receivedAt) }
+      catch (_: Exception) { CashDecision.Ignore }
+    val result = when (decision) {
+      CashDecision.Ignore -> return
+      CashDecision.ReviewFormat -> { unrecognized++; return }
+      is CashDecision.Record -> decision.preview
+    }
+    // This foreground handoff is synthetic-only.
+    if (source == "com.android.shell") {
+      if (events.size >= 32) { stop(); return }
+      val event = CaptureEvent.from(source, result,runId,elapsed())
+      events[event.eventId] = event
+    }
+    parsed++; last = result
   }
 }

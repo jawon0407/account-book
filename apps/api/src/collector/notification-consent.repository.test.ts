@@ -3,7 +3,7 @@ import type { DbClient } from "../core/user-database.js";
 import { CoreError } from "../core/core-error.js";
 import { NotificationConsentRepository } from "./notification-consent.repository.js";
 
-const state = { version: 1,state: "granted",noticeVersion: "notification-access-v1" };
+const state = { version: 1,state: "granted",noticeVersion: "notification-background-v4" };
 /** @param rows DB 반환 모의 값. @returns 같은 transaction으로 작업하는 저장소. */
 function setup(rows: unknown[] = [state]) {
   const query = vi.fn(async () => ({ rows }));
@@ -15,8 +15,8 @@ describe("notification consent repository", () => {
     const s = setup(); expect(await s.repo.get("user","sid")).toEqual(state);
     expect(s.run).toHaveBeenCalledWith("user",expect.any(Function));
     expect(s.query).toHaveBeenLastCalledWith("select * from app_private.notification_consent_status($1)",["sid"]);
-    await s.repo.change("user","sid",{ action: "accept",expectedVersion: 0,noticeVersion: "notification-access-v1" });
-    expect(s.query).toHaveBeenLastCalledWith("select * from app_private.notification_consent_change($1,$2,$3,$4)",["sid",0,"accept","notification-access-v1"]);
+    await s.repo.change("user","sid",{ action: "accept",expectedVersion: 0,noticeVersion: "notification-background-v4" });
+    expect(s.query).toHaveBeenLastCalledWith("select * from app_private.notification_consent_change($1,$2,$3,$4)",["sid",0,"accept","notification-background-v4"]);
     await s.repo.change("user","sid",{ action: "withdraw",expectedVersion: 1 });
     expect(s.query).toHaveBeenLastCalledWith("select * from app_private.notification_consent_change($1,$2,$3,$4)",["sid",1,"withdraw",null]);
   });

@@ -6,7 +6,7 @@ const ready: AccessState = {
   consent: {
     state: "not_granted",
     version: 0,
-    noticeVersion: "notification-access-v1",
+    noticeVersion: "notification-background-v4",
   },
   permission: {
     available: true,

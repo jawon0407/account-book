@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CollectionRuntime } from "./collection-runtime";
 import type { AccessScope } from "./notification-access";
+import type { UploadApi } from "./notification-uploader";
+import { ClientError } from "../api/client-error";
 
-function fixture() {
+function fixture(upload?: UploadApi) {
   let scope: AccessScope | null = { origin: "https://example.test", userId: "a", deviceId: "b", generation: 1 };
   let epoch = 0;
   let allowed = false;
@@ -12,17 +14,70 @@ function fixture() {
     renew: vi.fn(async (value: number) => { allowed = value === epoch; return allowed; }),
     stop: vi.fn(async () => { epoch++; allowed = false; }),
     snapshot: vi.fn(async () => ({ running: allowed, parsed: 0, unrecognized: 0, last: null })),
+    pending: vi.fn(async () => []), acknowledge: vi.fn(async () => true),
   };
   const api = {
     collectorState: vi.fn(async () => ({ state: "active_here", version: 1 })),
-    notificationConsent: vi.fn(async () => ({ state: "granted", version: 1, noticeVersion: "notification-access-v1" })),
+    notificationConsent: vi.fn(async () => ({ state: "granted", version: 1, noticeVersion: "notification-background-v4" })),
   };
   const access = { getStatus: vi.fn(async () => ({ available: true, accessGranted: true, listenerConnected: true })) };
-  const model = new CollectionRuntime(() => scope, api, access, native);
-  return { model, native, api, access, changeScope: () => { scope = null; }, allowed: () => allowed };
+  const model = new CollectionRuntime(() => scope, api, access, native, upload);
+  return { model, native, api, access, changeScope: (patch?: Partial<AccessScope>) => { scope = patch && scope ? { ...scope, ...patch } : null; }, allowed: () => allowed };
 }
 afterEach(() => vi.useRealTimers());
 describe("explicit foreground collection preview", () => {
+  it.each(["LEDGER_TIME_SETUP_REQUIRED", "LEDGER_TIME_REVIEW_REQUIRED"] as const)("stops for %s and exposes residence recovery without automatic restart", async code => {
+    vi.useFakeTimers();
+    const upload = {createNotification: vi.fn(async () => { throw new ClientError(code, 409); }), notificationReceipt: vi.fn()};
+    const f = fixture(upload);
+    f.native.pending.mockResolvedValueOnce([{eventId:"11111111-1111-4111-8111-111111111111",sourceApp:"com.android.shell",parserVersion:"kb-v1",direction:"expense",amount:2000,counterpartyName:"Synthetic Shop",localTime:"11/02 10:00",receivedAt:1793581200000,timeNeedsReview:true}] as never);
+    await f.model.start(); await vi.advanceTimersByTimeAsync(0);
+    expect(f.model.snapshot()).toMatchObject({phase:"error",recovery:"residence"});
+    expect(f.model.snapshot().notice).toContain("거주 기준");
+    expect(f.allowed()).toBe(false);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(upload.createNotification).toHaveBeenCalledOnce();
+    expect(f.native.begin).toHaveBeenCalledOnce();
+    expect(f.native.acknowledge).not.toHaveBeenCalled();
+  });
+  it.each(["collector", "consent"])("stops rather than adopting a new %s generation during a running capture", async kind => {
+    vi.useFakeTimers(); const f=fixture(); await f.model.start();
+    if(kind === "collector")f.api.collectorState.mockResolvedValue({state:"active_here",version:3});
+    else f.api.notificationConsent.mockResolvedValue({state:"granted",version:3,noticeVersion:"notification-background-v4"});
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(f.model.snapshot().phase).toBe("error");expect(f.allowed()).toBe(false);
+    await vi.advanceTimersByTimeAsync(9000);expect(f.native.begin).toHaveBeenCalledOnce();
+  });
+  it("sends synthetic events after authorization while keeping preview-only callers unchanged", async () => {
+    const eventId="11111111-1111-4111-8111-111111111111";
+    const upload={createNotification:vi.fn(async()=>({eventId,transactionId:eventId,timeNeedsReview:true})),notificationReceipt:vi.fn()};
+    const f=fixture(upload);
+    f.native.pending.mockResolvedValueOnce([{eventId,sourceApp:"com.android.shell",parserVersion:"kb-v1",direction:"expense",amount:2000,counterpartyName:"Synthetic Shop",localTime:"11/02 10:00",receivedAt:1793581200000,timeNeedsReview:true}] as never);
+    await f.model.start(); await vi.waitFor(()=>expect(upload.createNotification).toHaveBeenCalledOnce());
+    await vi.waitFor(()=>expect(f.model.snapshot().stored).toBe(1));
+    expect(f.native.acknowledge).toHaveBeenCalledWith(1,eventId); await f.model.stop();
+  });
+  it("stops on unconfirmed upload and tells users to check the ledger before manual entry",async()=>{
+    const f=fixture({createNotification:async()=>{throw new Error("unconfirmed");},notificationReceipt:vi.fn()});
+    f.native.pending.mockResolvedValueOnce([{eventId:"11111111-1111-4111-8111-111111111111",sourceApp:"com.android.shell",parserVersion:"kb-v1",direction:"expense",amount:2000,counterpartyName:"Synthetic Shop",localTime:"11/02 10:00",receivedAt:1793581200000,timeNeedsReview:true}] as never);
+    await f.model.start();await vi.waitFor(()=>expect(f.model.snapshot().phase).toBe("error"));
+    expect(f.model.snapshot().notice).toContain("장부");expect(f.native.acknowledge).not.toHaveBeenCalled();await f.model.stop();
+  });
+  it("exposes a delivery handle only for the current running capture, without automatic reads", async () => {
+    const f = fixture(); expect(f.model.delivery()).toBeNull();
+    await f.model.start(); const delivery = f.model.delivery(); expect(delivery).not.toBeNull();
+    expect(f.native.pending).not.toHaveBeenCalled();
+    await expect(delivery!.read()).resolves.toEqual([]);
+    await f.model.stop(); expect(f.model.delivery()).toBeNull();
+    await f.model.start(); await expect(delivery!.read()).rejects.toThrow("DELIVERY_UNAVAILABLE");
+    await f.model.stop();
+  });
+  it.each([{ userId: "other" }, { origin: "https://other.test" }, { deviceId: "other" }, { generation: 2 }])("invalidates delivery when login scope changes: %j", async (patch) => {
+    const f = fixture(); await f.model.start(); const delivery = f.model.delivery()!;
+    f.changeScope(patch); await expect(delivery.read()).rejects.toThrow("DELIVERY_UNAVAILABLE");
+    expect(f.native.pending).not.toHaveBeenCalled();
+    await f.model.stop();
+  });
   it("anchors native expiry before starting server validation", async () => {
     const f = fixture(); let finish!: (ticket: number) => void;
     f.native.beginVerification.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
@@ -43,7 +98,7 @@ describe("explicit foreground collection preview", () => {
   it.each(["collector", "consent", "permission", "listener", "invalid", "server"])("does not read with missing %s", async (kind) => {
     const f = fixture();
     if (kind === "collector") f.api.collectorState.mockResolvedValue({ state: "active_elsewhere", version: 2 });
-    if (kind === "consent") f.api.notificationConsent.mockResolvedValue({ state: "withdrawn", version: 2, noticeVersion: "notification-access-v1" });
+    if (kind === "consent") f.api.notificationConsent.mockResolvedValue({ state: "withdrawn", version: 2, noticeVersion: "notification-background-v4" });
     if (kind === "permission") f.access.getStatus.mockResolvedValue({ available: true, accessGranted: false, listenerConnected: false });
     if (kind === "listener") f.access.getStatus.mockResolvedValue({ available: true, accessGranted: true, listenerConnected: false });
     if (kind === "invalid") f.api.collectorState.mockResolvedValue({ state: "active_here", version: -1 });

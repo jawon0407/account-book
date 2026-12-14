@@ -1,13 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
-import {
-  ActivityIndicator,
-  Alert,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Text } from "./app-typography";
 import type { CollectorEnrollment } from "../collector/collector-enrollment";
 import { consentPresentation } from "../collector/notification-consent-copy";
 import {
@@ -19,14 +12,21 @@ import { colors, common } from "./theme";
 import { NotificationAccessPanel } from "./notification-access-panel";
 import { CollectorToast } from "./collector-toast";
 import { CollectionRuntimePanel } from "./collection-runtime-panel";
+import { captureDisclosure } from "../collector/capture-disclosure";
+import { BillSettingsPanel } from "./bill-settings-panel";
+import type { SessionManager } from "../auth/session-manager";
 
 /** @param enrollment 독립 동의/기기 지정 모델. @param onBack 미완료 확인을 취소하고 장부로 돌아가는 동작. */
 export function CollectorScreen({
   enrollment,
   onBack,
+  onResidence,
+  zone, manager,
 }: {
   enrollment: CollectorEnrollment;
   onBack: () => void;
+  onResidence: () => void;
+  zone: string|null; manager:SessionManager;
 }) {
   const { settings: model, access } = enrollment;
   const flow = useSyncExternalStore(enrollment.subscribe, enrollment.snapshot);
@@ -74,7 +74,7 @@ export function CollectorScreen({
             style={[common.textButton, styles.back]}
             onPress={onBack}
           >
-            <Text style={common.link}>장부로 돌아가기</Text>
+            <Text style={common.link}>이전 화면으로 돌아가기</Text>
           </Pressable>
           <Pressable
             accessibilityRole="button"
@@ -100,7 +100,7 @@ export function CollectorScreen({
         </Text>
         <View style={styles.introduction}>
           <Text style={styles.sectionTitle}>알림 판독 준비</Text>
-          <Text style={common.body}>{COLLECTOR_PREPARATION}</Text>
+          <Text style={common.body}>{enrollment.capture?.background ? captureDisclosure(enrollment.capture).scope : COLLECTOR_PREPARATION}</Text>
         </View>
         <View style={styles.section}>
           <Text style={common.secondary}>수집 기기 지정</Text>
@@ -171,7 +171,13 @@ export function CollectorScreen({
           아래에서 별도로 선택해요.
         </Text>
         <NotificationAccessPanel model={access} enrollment={enrollment} />
-        {enrollment.capture ? <CollectionRuntimePanel model={enrollment.capture} disabled={refreshing} /> : null}
+        <View style={styles.section}>
+          <BillSettingsPanel manager={manager} zone={zone} onResidence={onResidence} refreshAccess={()=>access.reload()}
+            collector={state.phase==="ready" && state.value?.state==="active_here"?state.value.version:null}
+            consent={accessState.phase==="ready" && accessState.consent?.state==="granted"?accessState.consent.version:null}
+            permission={accessState.permission}/>
+        </View>
+        {enrollment.capture ? <CollectionRuntimePanel model={enrollment.capture} disabled={refreshing} onResidence={onResidence} /> : null}
       </ScrollView>
       <CollectorToast message={state.toast} />
     </View>

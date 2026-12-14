@@ -2,6 +2,12 @@ package com.accountbook.notificationaccess
 
 /** 합성 자료만 사용한다. kotlin compiler로 실행 가능한 순수 JVM 회귀 시험. */
 fun main() {
+  checkBackgroundTransport()
+  checkBackgroundCapture()
+  checkFinancialFormats()
+  checkFinancialMessageFormats()
+  checkCardBills()
+  checkCaptureDelivery()
   // A native confirmation dialog takes window focus without pausing the Activity.
   // Start uses the current Activity lifecycle, not the stale/module-created focus flag.
   val resumed = CaptureEngine { 100L }
@@ -102,6 +108,12 @@ fun main() {
   check(parsed.direction == "expense" && parsed.amount == 19800L)
   check(parsed.accountHint == "123456-**-***789")
   check(parsed.localTime == "10/29 15:53" && parsed.receivedAt == 1000L)
+  check(CashNotificationParser.parse("출금 19,800원", body.replace("10/29", "2026/10/29"), 1000L)?.localTime == "2026/10/29 15:53")
+  check(CashNotificationParser.parse("출금 19,800원", body.replace("10/29 15:53 ", ""), 1000L)?.localTime == "")
+  listOf("02/31", "00/10", "13/10", "04/31", "01/00").forEach {
+    check(CashNotificationParser.parse("출금 19,800원", body.replace("10/29", it), 1000L)?.amount == 19800L)
+  }
+  check(CashNotificationParser.parse("출금 19,800원", body.replace("15:53", "25:53"), 1000L)?.amount == 19800L)
   check(CashNotificationParser.parse("출금 19,800원", body.replace("10/29", "02/29"), 1000L) != null)
   check(CashNotificationParser.parse("입금 20,000원", "가*나 10/29 15:53 123456-**-***789 가상입금자\n전자금융입금 20,000 잔액250,121", 1000L)?.direction == "income")
   val invalid = listOf(
@@ -112,12 +124,6 @@ fun main() {
     "출금 19,801원" to body,
     "출금 1,98,00원" to body,
     "출금 19,800원" to "내용이 숨겨졌어요",
-    "출금 19,800원" to body.replace("10/29", "02/31"),
-    "출금 19,800원" to body.replace("10/29", "00/10"),
-    "출금 19,800원" to body.replace("10/29", "13/10"),
-    "출금 19,800원" to body.replace("10/29", "04/31"),
-    "출금 19,800원" to body.replace("10/29", "01/00"),
-    "출금 19,800원" to body.replace("15:53", "25:53"),
     "출금 19,800원" to body.replace("123456-**-***789", "123456789012"),
     "출금 19,800원" to body.replace("가상상점", ""),
     "출금 19,800원" to body.replace("가상상점", "인증번호 123456"),

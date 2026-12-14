@@ -5,7 +5,7 @@ import type {
 import { ClientError } from "../api/client-error";
 
 export const COLLECTOR_PREPARATION =
-  "대표 기기·알림 동의·Android 접근을 준비한 뒤 판독을 별도로 시작할 수 있어요. 이 설정 화면에서 지원 형식만 확인하며, 거래를 자동 저장하지 않아요.";
+  "대표 기기·알림 동의·Android 접근을 준비한 뒤 판독을 별도로 시작할 수 있어요. 이 설정 화면에서 지원 형식을 확인하고, 가짜 시험 알림만 지정된 시험 계정에 저장해요. 실제 금융 거래는 서버에 저장하지 않아요.";
 
 /** @param state 서버가 확인한 지정 상태. 알림 수집 중이라는 표현은 사용하지 않는다. */
 export function collectorStateCopy(state: CollectorState["state"]) {

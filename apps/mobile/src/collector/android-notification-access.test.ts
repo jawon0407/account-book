@@ -2,6 +2,32 @@ import { describe, expect, it } from "vitest";
 import { createAndroidNotificationAccess } from "./android-notification-access";
 
 describe("Android permission bridge", () => {
+  it.each([
+    [true, "blocked", "blocked"], [false, "allowed", "allowed"],
+    [true, "unsupported", "unsupported"], [true, "unexpected", "unknown"],
+  ])("reads bill display separately from listener access (%s, %s)", async (granted,status,expected) => {
+    const port = createAndroidNotificationAccess({
+      getStatus: async () => ({available:true,accessGranted:granted,listenerConnected:false}),
+      getBillReminderDisplayStatus: async () => status,
+      openSettings: async () => { throw new Error("must not request permission"); },
+    });
+    expect(await port.getStatus({includeBillDisplay:true})).toMatchObject({accessGranted:granted,billReminderDisplay:expected});
+  });
+  it("does not lose listener state when the optional display check fails", async () => {
+    const port=createAndroidNotificationAccess({
+      getStatus:async()=>({available:true,accessGranted:true,listenerConnected:true}),
+      getBillReminderDisplayStatus:async()=>{throw new Error("unavailable");},openSettings:async()=>false,
+    });
+    expect(await port.getStatus({includeBillDisplay:true})).toMatchObject({accessGranted:true,billReminderDisplay:"unknown"});
+  });
+  it("does not query bill display on the capture path", async () => {
+    let calls=0;
+    const port=createAndroidNotificationAccess({
+      getStatus:async()=>({available:true,accessGranted:true,listenerConnected:true}),
+      getBillReminderDisplayStatus:async()=>{calls++;return "allowed";},openSettings:async()=>false,
+    });
+    expect(await port.getStatus()).not.toHaveProperty("billReminderDisplay");expect(calls).toBe(0);
+  });
   it("supports an older APK without crashing or inventing permission", async () => {
     const androidNotificationAccess = createAndroidNotificationAccess(null);
     expect(await androidNotificationAccess.getStatus()).toEqual({

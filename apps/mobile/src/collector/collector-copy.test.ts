@@ -17,8 +17,9 @@ describe("collector copy", () => {
       "다른 기기가 지정되어 있어요",
     );
     expect(COLLECTOR_PREPARATION).toContain(
-      "거래를 자동 저장하지 않아요",
+      "실제 금융 거래는 서버에 저장하지 않아요",
     );
+    expect(COLLECTOR_PREPARATION).toContain("가짜 시험 알림만 지정된 시험 계정에 저장");
   });
   it("explains remote replacement and deactivation impacts", () => {
     expect(

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { SessionStorage } from "../auth/session-persistence";
 
-export const CONSENT_VERSION = "notification-access-v1";
+export const CONSENT_VERSION = "notification-background-v4";
 const ScopeSchema = z.object({
   origin: z.url().startsWith("https://"),
   userId: z.uuid(),

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   NotificationIngestionInputSchema,
   NotificationReceiptSchema,
+  SyntheticNotificationIngestionInputSchema,
 } from "./notification-ingestion.js";
 
 const eventId = "11111111-1111-4111-8111-111111111111";
@@ -51,6 +52,45 @@ describe("minimal notification ingestion contract", () => {
       NotificationIngestionInputSchema.safeParse({
         ...value,
         transactionTime: { ...transactionTime, source: "user" },
+      }).success,
+    ).toBe(false);
+  });
+  it("accepts only minimized, source-bound payment instruments", () => {
+    const toss = {
+      ...value,
+      sourceApp: "viva.republica.toss",
+      parserVersion: "toss-v1",
+    };
+    expect(
+      NotificationIngestionInputSchema.parse({
+        ...value,
+        paymentInstrument: "kb-check-card",
+      }).paymentInstrument,
+    ).toBe("kb-check-card");
+    for (const paymentInstrument of ["kb-check-card", "toss-bank", "unknown"]) {
+      expect(
+        NotificationIngestionInputSchema.parse({ ...toss, paymentInstrument })
+          .paymentInstrument,
+      ).toBe(paymentInstrument);
+    }
+    for (const candidate of [
+      { ...value, paymentInstrument: "toss-bank" },
+      { ...toss, parserVersion: "kb-v1", paymentInstrument: "kb-check-card" },
+      { ...toss, type: "income", paymentInstrument: "kb-check-card" },
+      { ...toss, type: "income", paymentInstrument: "unknown" },
+      { ...toss, paymentInstrument: "KB국민체크 0000000000000000" },
+    ])
+      expect(
+        NotificationIngestionInputSchema.safeParse(candidate).success,
+      ).toBe(false);
+    const shell = { ...value, sourceApp: "com.android.shell" };
+    expect(
+      SyntheticNotificationIngestionInputSchema.safeParse(shell).success,
+    ).toBe(true);
+    expect(
+      SyntheticNotificationIngestionInputSchema.safeParse({
+        ...shell,
+        paymentInstrument: "kb-check-card",
       }).success,
     ).toBe(false);
   });

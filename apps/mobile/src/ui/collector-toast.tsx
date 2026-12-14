@@ -1,12 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  AccessibilityInfo,
-  Animated,
-  Easing,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { AccessibilityInfo, Animated, Easing, StyleSheet, View } from "react-native";
+import { Text } from "./app-typography";
 import { colors, common } from "./theme";
 
 const ENTER_MS = 220;

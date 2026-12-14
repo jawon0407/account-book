@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm/sql";
 import {
   boolean,
+  bigint,
   check,
   foreignKey,
   index,
@@ -19,7 +20,17 @@ export const notificationReceipts = appLedger
     {
       userId: uuid("user_id").notNull(),
       eventId: uuid("event_id").notNull(),
-      transactionId: uuid("transaction_id").notNull(),
+      transactionId: uuid("transaction_id"),
+      status: text("status").notNull().default("stored"),
+      collectorSession: uuid("collector_session"),
+      matchKey: ledgerBytea("match_key"),
+      evidenceAt: timestamp("evidence_at", { withTimezone: true }),
+      accountId: uuid("account_id"),
+      runId: uuid("run_id"),
+      elapsedMs: bigint("elapsed_ms", { mode: "bigint" }),
+      hint3: ledgerBytea("hint3"),
+      hint4: ledgerBytea("hint4"),
+      paymentInstrument: text("payment_instrument"),
       requestFingerprint: ledgerBytea("request_fingerprint").notNull(),
       sourceApp: text("source_app").notNull(),
       parserVersion: text("parser_version").notNull(),
@@ -49,7 +60,7 @@ export const notificationReceipts = appLedger
       ),
       check(
         "notification_receipts_parser",
-        sql`${t.sourceApp}='com.kbstar.kbbank' and ${t.parserVersion}='kb-v1'`,
+        sql`${t.sourceApp} ~ '^[a-z][a-z0-9_]*([.][a-z][a-z0-9_]*)+$' and ${t.parserVersion} in ('kb-v1','kakao-v1','toss-v1','financial-message-v1')`,
       ),
       check(
         "notification_receipts_time",

@@ -12,9 +12,10 @@ export type PermissionStatus = Readonly<{
   available: boolean;
   accessGranted: boolean;
   listenerConnected: boolean;
+  billReminderDisplay?: "allowed" | "blocked" | "unsupported" | "unknown";
 }>;
 export type NotificationAccessPort = {
-  getStatus(): Promise<PermissionStatus>;
+  getStatus(options?: { includeBillDisplay: true }): Promise<PermissionStatus>;
   openSettings(): Promise<boolean>;
 };
 export type NotificationConsentPort = {
@@ -186,7 +187,7 @@ export class NotificationAccess {
     // 둘 중 하나의 오류가 다른 상태를 지우지 않게 한다. 서버 실패 시에도 OS 해제 경로를 남긴다.
     const [remote, os] = await Promise.allSettled([
       this.server.notificationConsent(),
-      this.native.getStatus(),
+      this.native.getStatus({ includeBillDisplay: true }),
     ]);
     if (!this.current(epoch)) return;
     const permission = os.status === "fulfilled" ? os.value : null;

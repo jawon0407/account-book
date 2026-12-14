@@ -1,22 +1,18 @@
 import { useState } from "react";
-import {
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Text } from "./app-typography";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { colors, common } from "./theme";
+import { captureDisclosure, type CaptureMode } from "../collector/capture-disclosure";
 
 /**
  * 알림 수집 전 필요한 선택과 권한을 설명한다. 외부 매개변수는 없다.
  * visible은 안내 팝업의 표시 여부일 뿐 동의·권한·수집 상태가 아니다.
  * 저장소나 서버를 호출하지 않으며 화면을 나가면 표시 상태도 폐기된다.
  */
-export function NotificationAccessGuide() {
+export function NotificationAccessGuide({ mode }: { mode?: CaptureMode }) {
   const [visible, setVisible] = useState(false);
+  const disclosure = captureDisclosure(mode);
   return (
     <View>
       <Pressable
@@ -68,8 +64,7 @@ export function NotificationAccessGuide() {
                 장부를 사용할 수 있어요.
               </Text>
               <Text style={common.secondary}>
-                현재는 설정 화면에서 명시적으로 시작한 동안만 지원 형식의 알림을
-                판독해요. 자동 장부 저장과 상시 백그라운드 수집은 후속 단계예요.
+                {disclosure.scope} {disclosure.lifecycle}
               </Text>
               <Section
                 title="‘알림 여부’는 무엇을 뜻하나요?"
@@ -81,10 +76,18 @@ export function NotificationAccessGuide() {
               <Section
                 title="어떤 알림을 사용하나요?"
                 paragraphs={[
-                  "동의와 설정을 마친 뒤 새로 도착하는 금융 앱·문자·카카오톡 알림에서 금융 거래를 선별하는 방향으로 준비하고 있어요. 고정된 은행 목록을 고를 필요는 없으며, 과거 문자나 채팅 내역을 조회하지 않아요.",
+                  disclosure.accessIntro,
                   "일반 대화·인증번호·광고는 기록 대상이 아니에요. 카드 승인 안내만으로 거래를 만들지 않고, 계좌의 입출금이 확인되는 내용을 사용해요.",
-                  "현재 지원 형식은 KB 마스킹 계좌 입출금 안내예요. 다른 금융 앱·문자·카카오톡 형식은 추가 검증 전 판독하지 않아요. 은행 선택 목록은 아니며 지원 형식의 범위를 뜻해요.",
-                  "원문은 기기 메모리에서 판독한 뒤 버려요. 최신 판독 결과만 임시로 표시하고 중지할 때 지워요. 현재 버전은 원문이나 결과를 서버·파일에 저장하지 않아요.",
+                  disclosure.memory,
+                ]}
+              />
+              <Section
+                title="시험 거래는 어떻게 저장하나요?"
+                paragraphs={[
+                  disclosure.choice,
+                  disclosure.fields,
+                  "같은 ID로 이미 저장된 결과를 확인해 중복 저장을 막아요. 저장 응답을 놓치면 결과를 한 번 조회하고, 그래도 확인되지 않으면 중지해요. 자동 재전송하지 않으므로 장부에 있는지 먼저 확인한 뒤 빠진 내역만 수기로 작성해 주세요.",
+                  disclosure.stop,
                 ]}
               />
               <Section
@@ -104,8 +107,8 @@ export function NotificationAccessGuide() {
               <Section
                 title="원하지 않을 때는 멈출 수 있나요?"
                 paragraphs={[
-                  "허용 상태의 빨간 ‘알림 거부’에서 처리 동의를 철회할 수 있어요. Android 접근이 켜져 있으면 설정 화면에서 Account Book Dev를 직접 꺼 주세요. 대표 기기 지정과 이미 저장한 거래는 유지돼요. 앱은 OS 권한을 자동으로 끌 수 없으며, 서버 철회 결과가 불확실하면 완료로 표시하지 않아요.",
-                  "‘판독 중지’는 동의와 대표 기기 지정을 바꾸지 않고 읽기만 멈춰요. 화면 종료·다른 앱 이동·로그아웃·서버 확인 실패도 중지하며 자동으로 다시 시작하지 않아요. 다른 기기에서의 변경은 재검증하며 네이티브 허용 기한은 최대 5초예요.",
+                  `허용 상태의 빨간 ‘알림 거부’에서 처리 동의를 철회할 수 있어요. Android 접근이 켜져 있으면 설정 화면에서 ${disclosure.accessAppName}의 알림 접근을 직접 꺼 주세요. 대표 기기 지정과 이미 저장한 거래는 유지돼요. 앱은 OS 권한을 자동으로 끌 수 없으며, 서버 철회 결과가 불확실하면 완료로 표시하지 않아요.`,
+                  "‘판독 중지’는 동의와 대표 기기 지정을 바꾸지 않고 처리를 멈춰요. " + disclosure.lifecycle,
                   "알림이 오지 않거나 내용이 숨겨진 경우, 지원하지 않는 형식은 자동 기록을 보장할 수 없어요. 빠진 거래는 직접 작성하고, 다시 켜도 중지 중의 알림을 소급 수집하지 않는 방식이에요.",
                 ]}
               />

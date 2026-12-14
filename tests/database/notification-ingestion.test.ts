@@ -133,6 +133,22 @@ describe("notification receipt storage isolation", () => {
       "received_at",
       "time_needs_review",
       "created_at",
+      "status",
+      "collector_session",
+      "match_key",
+      "evidence_at",
+      "account_id",
+      "run_id",
+      "elapsed_ms",
+      "hint3",
+      "hint4",
+      "payment_instrument",
     ]);
+    const instrument = await db.admin.query(
+      `select
+        has_column_privilege('app_api','finance.notification_receipts','payment_instrument','INSERT') as can_insert,
+        has_column_privilege('app_api','finance.notification_receipts','payment_instrument','UPDATE') as can_update`,
+    );
+    expect(instrument.rows[0]).toEqual({ can_insert: true, can_update: false });
   });
 });

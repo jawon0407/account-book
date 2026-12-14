@@ -31,7 +31,7 @@ describe("notification consent persistence", () => {
     expect(
       await new NotificationConsentStore(f.storage, scope).read(),
     ).toMatchObject({
-      version: "notification-access-v1",
+      version: "notification-background-v4",
       acceptedAt: "2026-10-21T00:00:00.000Z",
     });
     await f.store.withdraw();

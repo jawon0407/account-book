@@ -4,7 +4,7 @@ import { seedUser } from "./support/core-fixtures.js";
 import { changeCollector, seedCollectorSession } from "./support/collector-fixtures.js";
 import { changeConsent, collectionAllowed, openNotificationConsentDatabase, withConsentClient as withCollectorClient } from "./support/notification-consent-fixtures.js";
 
-const notice = { noticeVersion: "notification-access-v1" };
+const notice = { noticeVersion: "notification-background-v4" };
 describe("private server notification consent", () => {
   let db: CoreDatabase;
   beforeAll(async () => { db = await openNotificationConsentDatabase(); });
@@ -46,7 +46,7 @@ describe("private server notification consent", () => {
   });
   it("rejects old notice, invalid action/version, and unknown direct SQL arguments", async () => {
     const user = await seedUser(db.admin), sid = await seedCollectorSession(db.admin,user);
-    for (const args of [[0,"accept","old"],[-1,"accept","notification-access-v1"],[null,"withdraw",null],[0,"unknown",null],[0,"withdraw","notification-access-v1"]]) {
+    for (const args of [[0,"accept","old"],[-1,"accept","notification-background-v4"],[null,"withdraw",null],[0,"unknown",null],[0,"withdraw","notification-background-v4"]]) {
       await expect(withCollectorClient(user,c => c.query("select * from app_private.notification_consent_change($1,$2,$3,$4)",[sid,...args]))).rejects.toMatchObject({ code: "22023" });
     }
   });

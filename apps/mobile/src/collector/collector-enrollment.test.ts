@@ -18,7 +18,7 @@ function fixture(initial: CollectorState["state"] = "inactive", os = true) {
   let consent: NotificationConsentState = {
     state: "not_granted",
     version: 0,
-    noticeVersion: "notification-access-v1",
+    noticeVersion: "notification-background-v4",
   };
   const api = {
     collectorState: vi.fn(async () => collector),
@@ -37,7 +37,7 @@ function fixture(initial: CollectorState["state"] = "inactive", os = true) {
         consent = {
           state: input.action === "accept" ? "granted" : "withdrawn",
           version: input.expectedVersion + 1,
-          noticeVersion: "notification-access-v1",
+          noticeVersion: "notification-background-v4",
         };
         return consent;
       },
@@ -336,7 +336,7 @@ describe("independent permission and collector controls", () => {
     pending.resolve({
       state: "granted",
       version: 1,
-      noticeVersion: "notification-access-v1",
+      noticeVersion: "notification-background-v4",
     });
     await action;
     expect(f.api.changeNotificationConsent).toHaveBeenCalledOnce();

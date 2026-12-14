@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /** 표시한 고지와 서버가 요구하는 고지는 일치해야 한다. 변경 시 SQL 검증 버전도 함께 이관한다. */
-export const NOTIFICATION_NOTICE_VERSION = "notification-access-v1" as const;
+export const NOTIFICATION_NOTICE_VERSION = "notification-background-v4" as const;
 const Generation = z.number().int().min(0).max(2147483647);
 /** 신원/시각은 서버 세션·DB에서만 얻는다. 철회에는 새 고지 동의를 요구하지 않는다. */
 export const NotificationConsentChangeInputSchema = z.discriminatedUnion("action", [

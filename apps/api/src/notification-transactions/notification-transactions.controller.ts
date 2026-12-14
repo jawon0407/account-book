@@ -1,10 +1,12 @@
 import {
+  BankPilotStartInputSchema,
   IdempotencyKeySchema,
   NotificationIngestionInputSchema,
   type NotificationReceipt,
 } from "@account-book/contracts";
 import {
   Controller,
+  Delete,
   Get,
   Header,
   Inject,
@@ -31,7 +33,7 @@ function identity(request: FastifyRequest) {
   return request.principal;
 }
 
-/** 서버 기반 전용 경로. 기본 provider는 비활성이며 BFF/모바일 업로드는 아직 연결하지 않는다. */
+/** Android BFF 전용 접수 경로. 저장소가 개발 모드·시험 계정·허용 출처를 모두 제한한다. */
 @Controller("v1/notification-transactions")
 @UseGuards(AuthGuard)
 @RequireDelegatedChannels("android")
@@ -57,7 +59,35 @@ export class NotificationTransactionsController {
     );
   }
 
-  /** @param request 인증 요청. @param eventId 접수 UUID. @returns 소유자 결과 또는 동일한 404. */
+  /** Pilot state belongs to the local, operator-armed user/session, not to request input. */
+  @Get("pilot")
+  @RequireDelegatedScope("notification:read")
+  @Header("Cache-Control", "private, no-store")
+  public pilot(@Req() request: FastifyRequest) {
+    const principal = identity(request);
+    return this.repository.pilotEligibility(principal.userId, principal.sessionId);
+  }
+  @Post("pilot")
+  @RequireDelegatedScope("notification:write")
+  @Header("Cache-Control", "private, no-store")
+  public beginPilot(@Req() request: FastifyRequest) {
+    const principal = identity(request);
+    const value = BankPilotStartInputSchema.safeParse(request.body);
+    if (!value.success) throw new CoreError("LEDGER_VALIDATION_FAILED", 400);
+    return this.repository.startPilot(
+      principal.userId,
+      principal.sessionId,
+      value.data.sourceApp,
+    );
+  }
+  @Delete("pilot")
+  @RequireDelegatedScope("notification:write")
+  @Header("Cache-Control","private, no-store")
+  public endPilot(@Req() request:FastifyRequest) {
+    const p=identity(request);
+    return this.repository.closePilot(p.userId,p.sessionId);
+  }
+
   @Get(":eventId")
   @RequireDelegatedScope("notification:read")
   @Header("Cache-Control", "private, no-store")

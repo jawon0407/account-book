@@ -7,7 +7,7 @@ import {
   type NotificationAccessPort,
 } from "./notification-access";
 import { consentPresentation } from "./notification-consent-copy";
-import type { CollectionRuntime } from "./collection-runtime";
+import type { CaptureController } from "./background-runtime";
 
 type Port = Pick<
   SessionManager,
@@ -38,7 +38,7 @@ export class CollectorEnrollment {
     private readonly getScope: () => AccessScope | null,
     api: Port,
     native: NotificationAccessPort,
-    public readonly capture?: CollectionRuntime,
+    public readonly capture?: CaptureController,
   ) {
     this.access = new NotificationAccess(getScope, api, native);
     this.settings = new CollectorSettings(api);
@@ -61,7 +61,7 @@ export class CollectorEnrollment {
   }
   /** 화면/계정 경계를 넘는 응답과 토스트를 폐기한다. */
   public stop(): void {
-    void this.capture?.stop();
+    if (!this.capture?.background) void this.capture?.stop();
     this.active = false;
     ++this.epoch;
     this.access.stop();
