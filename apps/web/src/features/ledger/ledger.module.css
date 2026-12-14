@@ -31,7 +31,8 @@
 .button:hover:not(:disabled) { background: #f0f4f5; }
 .primary:hover:not(:disabled) { background: #07666a; border-color: #07666a; }
 .dangerButton:hover:not(:disabled) { background: #fff2f0; }
-.button:disabled, .primary:disabled, .dangerButton:disabled { opacity: 0.6; cursor: not-allowed; }
+.button:disabled { background: #f0f4f5; color: var(--book-muted, #536873); cursor: not-allowed; }
+.primary:disabled, .dangerButton:disabled { opacity: 0.6; cursor: not-allowed; }
 .actions { display: flex; justify-content: flex-end; gap: 12px; flex-wrap: wrap; }
 .tableScroll { overflow-x: auto; }
 .table { width: 100%; border-collapse: collapse; text-align: left; }

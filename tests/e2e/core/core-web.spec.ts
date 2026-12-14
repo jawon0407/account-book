@@ -92,8 +92,9 @@ test("PC user can manage accounts, categories and profile through the real BFF/A
   expect(legacyProfile).not.toHaveProperty("residenceRequired");
   expect(legacyProfile).not.toHaveProperty("residenceCountry");
   expect(legacyProfile).not.toHaveProperty("verifiedEmail");
+  // The returning fixture already had a confirmed email when residence became mandatory.
   expect(await modern.json()).toMatchObject({
-    ...legacyProfile, residenceCountry: null, residenceRequired: true, verifiedEmail: null,
+    ...legacyProfile, residenceCountry: null, residenceRequired: false, verifiedEmail: "verified@example.test",
   });
   await page.getByRole("button", { name: "로그아웃", exact: true }).click();
   await expect(page.getByRole("heading", { name: "로그아웃했어요", exact: true })).toBeVisible();
