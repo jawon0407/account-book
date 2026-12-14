@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+  <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" tools:node="remove"/>
+  <instrumentation android:name="com.accountbook.probe.ScheduleProbe" android:targetPackage="com.accountbook.dev.reminderprobe"/>
+  <application android:name="com.accountbook.probe.ProbeApp" android:label="Account Book Reminder Probe"
+      android:networkSecurityConfig="@xml/probe_network" android:usesCleartextTraffic="false"
+      tools:replace="android:name,android:label,android:usesCleartextTraffic">
+    <activity android:name="com.accountbook.dev.MainActivity" tools:node="remove"/>
+    <service android:name="com.accountbook.notificationaccess.NotificationAccessService" tools:node="remove"/>
+    <service android:name="com.accountbook.probe.AuthorityJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
+  </application>
+</manifest>

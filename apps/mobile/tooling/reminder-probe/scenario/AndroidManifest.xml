@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+  <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" tools:node="remove"/>
+  <instrumentation android:name="com.accountbook.probe.BillScenario" android:targetPackage="com.accountbook.dev.reminderscenario"/>
+  <application android:name="com.accountbook.probe.ProbeApp" android:label="Account Book Bill Test"
+      android:networkSecurityConfig="@xml/probe_network" android:usesCleartextTraffic="false"
+      tools:replace="android:name,android:label,android:usesCleartextTraffic">
+    <!-- Only a private-package launcher: do not claim the existing dev app's OAuth URL scheme. -->
+    <activity android:name="com.accountbook.dev.MainActivity" tools:node="remove"/>
+    <activity android:name="com.accountbook.probe.BillActivity" android:exported="true" android:launchMode="singleTask"
+        android:theme="@style/AccountBookBrandLaunch">
+      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+    </activity>
+    <service android:name="com.accountbook.notificationaccess.NotificationAccessService" android:label="Account Book Bill Test" tools:replace="android:label"/>
+  </application>
+</manifest>
