@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "skipLibCheck": true,
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler"
+  },
+  "include": [
+    "notification-http-chain.test.ts",
+    "notification-duplicate-scenarios.test.ts",
+    "../../apps/api/src/types/**/*.d.ts"
+  ]
+}

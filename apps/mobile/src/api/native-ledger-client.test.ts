@@ -44,6 +44,95 @@ const json = (value: unknown, status = 200) =>
   });
 
 describe("native ledger HTTP commands", () => {
+  it("sends optional classification rules and preview through fixed native paths without owner input", async () => {
+    const requests: Request[] = [];
+    const draft = {
+      id,
+      expectedVersion: 0,
+      name: "체육관",
+      enabled: false,
+      kind: "expense" as const,
+      categoryId: id,
+      counterparties: ["시험 체육관"],
+      accountId: null,
+      sourceApp: null,
+      minAmount: null,
+      maxAmount: null,
+      weekdays: [],
+      startTime: null,
+      endTime: null,
+    };
+    const { expectedVersion: _version, ...fields } = draft;
+    void _version;
+    const saved = { ...fields, version: 1, updatedAt: stamp };
+    const preview = {
+      categoryId: id,
+      matchedRuleIds: [id],
+      outcome: "matched",
+    };
+    const client = new NativeClient("https://ledger.example", async (raw) => {
+      const request = new Request(raw);
+      requests.push(request);
+      return json(
+        request.method === "GET"
+          ? { items: [saved] }
+          : request.method === "PATCH"
+            ? saved
+            : preview,
+      );
+    });
+    expect(await client.ledger.classificationRules(token)).toEqual({
+      items: [saved],
+    });
+    expect(await client.ledger.saveClassificationRule(token, draft)).toEqual(
+      saved,
+    );
+    expect(
+      await client.ledger.previewClassificationRule(token, draft, id),
+    ).toEqual(preview);
+    expect(requests.map((r) => [r.method, new URL(r.url).pathname])).toEqual([
+      ["GET", "/api/native/classification-rules"],
+      ["PATCH", "/api/native/classification-rules"],
+      ["POST", "/api/native/classification-rules/preview"],
+    ]);
+    expect(await requests[1]!.json()).toEqual(draft);
+    expect(await requests[2]!.json()).toEqual({
+      rule: draft,
+      transactionId: id,
+    });
+    for (const request of requests) {
+      expect(request.credentials).toBe("omit");
+      expect(request.headers.get("authorization")).toBe(`Bearer ${token}`);
+    }
+    expect(() =>
+      client.ledger.previewClassificationRule(token, draft, "../private"),
+    ).toThrow("LEDGER_VALIDATION_FAILED");
+    expect(requests).toHaveLength(3);
+  });
+  it("patches only the selected transaction time and version", async () => {
+    let captured: Request | undefined;
+    const client = new NativeClient("https://ledger.example", async (raw) => {
+      captured = new Request(raw);
+      return json(transaction);
+    });
+    const correction = {
+      expectedVersion: 1,
+      time: {
+        occurredAt: stamp,
+        precision: "minute" as const,
+        sourceTimeZone: "Asia/Seoul",
+      },
+    };
+    await client.ledger.updateTransaction(token, id, correction);
+    expect(new URL(captured!.url).pathname).toBe(
+      `/api/native/transactions/${id}`,
+    );
+    expect(captured!.method).toBe("PATCH");
+    expect(await captured!.json()).toEqual(correction);
+    await expect(
+      client.ledger.updateTransaction(token, "../profile", correction),
+    ).rejects.toMatchObject({ code: "LEDGER_VALIDATION_FAILED" });
+  });
   it("uses only fixed profile/reference paths and never sends cookies", async () => {
     const requests: Request[] = [];
     const client = new NativeClient("https://ledger.example", async (raw) => {
@@ -52,6 +141,7 @@ describe("native ledger HTTP commands", () => {
       return json(request.url.endsWith("profile") ? profile : { items: [] });
     });
     expect(await client.ledger.profile(token)).toEqual(profile);
+    expect(requests[0]!.headers.get("X-Account-Book-Profile")).toBe("2");
     expect(await client.ledger.accounts(token)).toEqual({ items: [] });
     expect(await client.ledger.categories(token)).toEqual({ items: [] });
     expect(requests.map((value) => new URL(value.url).pathname)).toEqual([

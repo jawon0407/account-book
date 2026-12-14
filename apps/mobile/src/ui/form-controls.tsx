@@ -1,14 +1,6 @@
 import { useState } from "react";
-import {
-  FlatList,
-  Modal,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-  type TextInputProps,
-} from "react-native";
+import { FlatList, Modal, Pressable, ScrollView, View, type TextInputProps } from "react-native";
+import { Text, TextInput } from "./app-typography";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { common, colors } from "./theme";
 
@@ -38,16 +30,21 @@ export function Action({
   action,
   disabled = false,
   secondary = false,
+  checked,
 }: {
   label: string;
   action: () => void;
   disabled?: boolean;
   secondary?: boolean;
+  checked?: boolean;
 }) {
   return (
     <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ disabled }}
+      accessibilityRole={checked === undefined ? "button" : "checkbox"}
+      accessibilityState={{
+        disabled,
+        ...(checked === undefined ? {} : { checked }),
+      }}
       disabled={disabled}
       onPress={action}
       style={[

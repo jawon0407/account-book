@@ -11,6 +11,12 @@ export const NativeSessionSchema = z.object({
   refreshAt: z.iso.datetime(),
 }).strict();
 export const NativeAuthResponseSchema = z.object({ sessionToken: NativeSessionTokenSchema, session: NativeSessionSchema }).strict();
+const generation = z.number().int().positive().max(2_147_483_647);
+export const ReminderScopeSchema = z.object({
+  userId: z.uuid(), deviceId: NativeDeviceIdSchema, collectorVersion: generation, consentVersion: generation,
+}).strict();
+export type ReminderScope = z.infer<typeof ReminderScopeSchema>;
+export const ReminderVerdictSchema = z.object({allowed:z.boolean()}).strict();
 export type NativeSignInInput = z.infer<typeof NativeSignInInputSchema>;
 export type NativeSession = z.infer<typeof NativeSessionSchema>;
 export type NativeAuthResponse = z.infer<typeof NativeAuthResponseSchema>;

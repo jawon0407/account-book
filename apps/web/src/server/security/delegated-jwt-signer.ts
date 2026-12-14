@@ -6,6 +6,7 @@ import {
 } from "node:crypto";
 import {
   canonicalDelegatedRequest,
+  delegatedJsonBodyLimit,
   DELEGATED_JWT_AUDIENCE,
   DELEGATED_JWT_ISSUER,
   DELEGATED_JWT_MAX_BYTES,
@@ -186,7 +187,8 @@ export class DelegatedJwtSigner {
         !isCanonicalUuid(input.sessionId) ||
         !DelegatedClientChannelSchema.safeParse(input.clientChannel).success ||
         !DelegatedScopeSchema.safeParse(input.scope).success ||
-        !(input.body instanceof Uint8Array)
+        !(input.body instanceof Uint8Array) ||
+        input.body.byteLength > delegatedJsonBodyLimit(input.method, input.target)
       ) {
         return invalidToken();
       }

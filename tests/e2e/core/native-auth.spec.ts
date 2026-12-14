@@ -1,5 +1,21 @@
 import { test, expect } from "@playwright/test";
 import { NativeAuthResponseSchema, NativeSessionSchema } from "../../../packages/contracts/src/native-auth.js";
+import { withReminderHttpFixture } from "../../database/support/reminder-fixtures.js";
+
+test("reminder verdict survives short-token expiry but not provider sign-out", async ({request}) => {
+  await withReminderHttpFixture(async (token,data,revoke) => {
+    const verdict = async () => {
+      const response = await request.post("/api/native/auth/reminder-authority",{headers:{Authorization:`Bearer ${token}`},data});
+      expect(response.status()).toBe(200);
+      expect(response.headers()["cache-control"]).toContain("no-store");
+      expect(response.headers()["set-cookie"]).toBeUndefined();
+      return response.json();
+    };
+    expect(await verdict()).toEqual({allowed:true});
+    await revoke();
+    expect(await verdict()).toEqual({allowed:false});
+  });
+});
 
 test("Android HTTP login, rotation and logout preserve the PC cookie boundary", async ({ request, page }) => {
   const signedIn = await request.post("/api/native/auth/sign-in", { data: { email: "verified@example.test", password: "correct horse battery staple", deviceId: "11111111-1111-4111-8111-111111111199" } });

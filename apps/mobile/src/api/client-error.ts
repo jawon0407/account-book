@@ -29,6 +29,8 @@ export function errorMessage(error: unknown): string {
       return "이메일과 비밀번호를 확인해 주세요.";
     case "AUTH_EMAIL_VERIFICATION_REQUIRED":
       return "이메일 인증을 마친 뒤 로그인해 주세요.";
+    case "AUTH_OAUTH_TRANSACTION_INVALID":
+      return "인증 링크가 만료됐거나 이 앱에서 시작한 요청이 아니에요. 인증을 처음부터 다시 시작해 주세요.";
     case "AUTH_RATE_LIMITED":
       return "요청이 많아요. 잠시 기다린 뒤 다시 시도해 주세요.";
     case "AUTH_SESSION_EXPIRED":

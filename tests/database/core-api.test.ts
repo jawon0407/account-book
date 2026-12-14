@@ -28,8 +28,24 @@ describe("core API repositories with real least-privilege PostgreSQL", () => {
   it("loads a real member profile and rejects stale nickname edits", async () => {
     const user = await seedUser(fixture.admin);
     expect(await profiles.get(user)).toMatchObject({ id: user, nickname: null, role: "member", signupProvider: "email", version: 1 });
-    expect(await profiles.update(user, { nickname: "새 이름", expectedVersion: 1 })).toMatchObject({ nickname: "새 이름", version: 2 });
+    expect(await profiles.update(user, { nickname: "새 이름", expectedVersion: 1, residenceCountry:"KR",ledgerTimeZone:"Asia/Seoul" })).toMatchObject({ nickname: "새 이름", version: 2 });
     await expect(profiles.update(user, { nickname: "old", expectedVersion: 1 })).rejects.toMatchObject({ code: "PROFILE_VERSION_CONFLICT" });
+  });
+  it("creates a two-level owned hierarchy and requires children to be archived first",async()=>{
+    const user=await seedUser(fixture.admin),other=await seedUser(fixture.admin);
+    const value={kind:"expense" as const,name:"운동",sortOrder:0,idempotencyKey:randomUUID()};
+    const parent=await categories.create(user,value);
+    const input={...value,idempotencyKey:randomUUID(),name:"배드민턴",parentId:parent.id};
+    const child=await categories.create(user,input);
+    expect(child.parentId).toBe(parent.id); expect(await categories.create(user,input)).toEqual(child);
+    await expect(categories.create(other,{...input,idempotencyKey:randomUUID()})).rejects.toMatchObject({status:404});
+    await expect(categories.create(user,{...input,idempotencyKey:randomUUID(),parentId:child.id})).rejects.toMatchObject({status:409});
+    await expect(categories.create(user,{...input,idempotencyKey:randomUUID(),kind:"income"})).rejects.toMatchObject({status:404});
+    await expect(categories.archive(user,parent.id,{expectedVersion:1})).rejects.toMatchObject({status:409});
+    await categories.archive(user,child.id,{expectedVersion:1}); await categories.archive(user,parent.id,{expectedVersion:1});
+    await expect(fixture.admin.query("update finance.transaction_categories set archived_at=null where id=$1",[child.id])).rejects.toMatchObject({code:"23514"});
+    await expect(categories.create(user,{...input,idempotencyKey:randomUUID()})).rejects.toMatchObject({status:409});
+    expect((await categories.list(user,true)).items).toHaveLength(2);
   });
   it("denies missing and deleted principals rather than returning an empty ledger", async () => {
     const user = await seedUser(fixture.admin);

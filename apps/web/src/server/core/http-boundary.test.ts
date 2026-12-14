@@ -1,9 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { boundedJson } from "./http-boundary.js";
+import { boundedJson, upstreamFailure } from "./http-boundary.js";
+import { buildApiError } from "@account-book/contracts";
 import { createServer } from "node:http";
 import { gzipSync } from "node:zlib";
 
 afterEach(() => vi.useRealTimers());
+// Regression: timezone guidance must survive the BFF rather than becoming HTTP502.
+it.each(["LEDGER_TIME_SETUP_REQUIRED", "LEDGER_TIME_REVIEW_REQUIRED"] as const)("preserves the safe 409 contract for %s", async code => {
+  const response = upstreamFailure(buildApiError({ code, retryable: false }), 409, false);
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({ code, retryable: false });
+  expect(response.headers.get("cache-control")).toContain("no-store");
+  expect(() => upstreamFailure(buildApiError({ code, retryable: false }), 503, false)).toThrow("INVALID_UPSTREAM_ERROR");
+});
 describe("bounded JSON at the BFF", () => {
   it("checks decoded bytes without mistaking gzip wire length for JSON length", async () => {
     const compressed = gzipSync('{"items":[]}');

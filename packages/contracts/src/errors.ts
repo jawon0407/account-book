@@ -28,7 +28,7 @@ export const PublicErrorMessages = {
   LEDGER_VALIDATION_FAILED: "The ledger request is invalid.", LEDGER_NOT_FOUND: "The requested ledger resource was not found.", LEDGER_VERSION_CONFLICT: "The ledger resource changed; reload and try again.", LEDGER_IDEMPOTENCY_CONFLICT: "This request was already processed differently.", LEDGER_ACCOUNT_UNAVAILABLE: "The requested account is unavailable.", LEDGER_CATEGORY_UNAVAILABLE: "The requested category is unavailable.", LEDGER_TRANSFER_INVALID: "The transfer request is invalid.",
 } as const satisfies Record<ApiErrorCode, string>;
 
-export const PublicFieldErrorFields = z.enum(["email", "password", "returnPath", "provider", "accountId", "amountKrw", "categoryId", "counterpartyName", "idempotencyKey", "kind", "name", "expectedVersion", "direction", "occurredOn", "time", "includeArchived", "sortOrder", "fromAccountId", "memo", "toAccountId", "type", "cursor", "limit", "from", "to"]);
+export const PublicFieldErrorFields = z.enum(["email", "password", "returnPath", "provider", "accountId", "accountIds", "amountKrw", "categoryId", "categoryIds", "parentId", "review", "counterpartyName", "idempotencyKey", "kind", "name", "expectedVersion", "direction", "occurredOn", "time", "includeArchived", "sortOrder", "fromAccountId", "memo", "toAccountId", "type", "cursor", "limit", "from", "to"]);
 export const PublicFieldErrorCodes = z.enum(["INVALID", "REQUIRED", "TOO_SHORT", "TOO_LONG", "INVALID_FORMAT", "CONFLICT"]);
 const PublicFieldErrorSchema = z.object({ field: PublicFieldErrorFields, code: PublicFieldErrorCodes }).strict();
 const RequestIdSchema = z.uuid();

@@ -16,14 +16,14 @@ describe("collector HTTP boundary", () => {
       return json({
         version: 1,
         state: "granted",
-        noticeVersion: "notification-access-v1",
+        noticeVersion: "notification-background-v4",
       });
     });
     await client.collector.readConsent(token);
     await client.collector.changeConsent(token, {
       action: "accept",
       expectedVersion: 0,
-      noticeVersion: "notification-access-v1",
+      noticeVersion: "notification-background-v4",
     });
     expect(
       requests.map((r) => [
@@ -52,7 +52,7 @@ describe("collector HTTP boundary", () => {
     expect(await requests[1]!.json()).toEqual({
       action: "accept",
       expectedVersion: 0,
-      noticeVersion: "notification-access-v1",
+      noticeVersion: "notification-background-v4",
     });
   });
   it("rejects forged consent fields and unknown notices before HTTP", async () => {
@@ -69,12 +69,12 @@ describe("collector HTTP boundary", () => {
     expect(transport).not.toHaveBeenCalled();
   });
   it.each([
-    { version: 0, state: "granted", noticeVersion: "notification-access-v1" },
+    { version: 0, state: "granted", noticeVersion: "notification-background-v4" },
     { version: 1, state: "granted", noticeVersion: "unknown" },
     {
       version: 1,
       state: "granted",
-      noticeVersion: "notification-access-v1",
+      noticeVersion: "notification-background-v4",
       userId: "private",
     },
   ])("rejects malformed consent response %j", async (body) => {

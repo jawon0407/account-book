@@ -4,5 +4,6 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["*.ts", "support/**/*.ts"]
+  "include": ["*.ts", "support/**/*.ts"],
+  "exclude": ["notification-http-chain.test.ts", "notification-duplicate-scenarios.test.ts"]
 }

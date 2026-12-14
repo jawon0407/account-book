@@ -15,6 +15,7 @@ function isSecurityBoundaryVariable(variable: string): boolean {
     || normalized.startsWith("AUTH_")
     || normalized.startsWith("BFF_")
     || normalized.startsWith("BANK_")
+    || normalized.startsWith("NOTIFICATION_")
     || normalized.startsWith("KFTC_")
     || normalized.startsWith("SUPABASE_")
     || normalized.startsWith("TEST_DATABASE_")
@@ -38,6 +39,7 @@ export function createE2eChildEnvironment(inherited: Environment, allowed: Child
 export type PlaywrightServerEnvironmentInput = Readonly<{
   apiDatabaseUrl: string;
   baseURL: string;
+  billScenario?: boolean;
   csrfKey: string;
   databaseUrl: string;
   delegatedPrivateKey: string;
@@ -58,12 +60,17 @@ export type PlaywrightServerEnvironments = Readonly<{
  * @returns idp/api/web 환경 객체. API에는 공개 키, BFF에는 개인 키를 전달하며 서버 실행은 하지 않는다.
  */
 export function buildPlaywrightServerEnvironments(input: PlaywrightServerEnvironmentInput): PlaywrightServerEnvironments {
+  if (input.billScenario && input.baseURL !== "https://localhost:3419") throw Error("BILL_SCENARIO_REQUIRES_LOOPBACK");
   return {
     idp: createE2eChildEnvironment(input.inherited, {}),
     api: createE2eChildEnvironment(input.inherited, {
       API_DATABASE_URL: input.apiDatabaseUrl,
       API_HOST: "127.0.0.1",
       API_PORT: "4511",
+      ...(input.billScenario ? {
+        NODE_ENV: "development", NOTIFICATION_INGESTION_MODE: "synthetic",
+        NOTIFICATION_TEST_USER_ID: "123e4567-e89b-42d3-a456-426614174001",
+      } : {}),
       BFF_AUTH_DISABLED: "false",
       BFF_JWT_ACCEPTED_KIDS: JSON.stringify(["e2e-bff-a"]),
       BFF_JWT_PUBLIC_KEYS: JSON.stringify({ "e2e-bff-a": input.delegatedPublicKey }),
@@ -75,6 +82,8 @@ export function buildPlaywrightServerEnvironments(input: PlaywrightServerEnviron
       AUTH_ENABLED_PROVIDERS: '["google","kakao","naver"]',
       AUTH_CSRF_HMAC_KEY: input.csrfKey,
       AUTH_FAKE_PROVIDER_URL: "http://127.0.0.1:4510/token",
+      // Only the disposable test provider is known to have no refresh-only session restrictions.
+      AUTH_REMINDER_PROVIDER_POLICY: "verified-no-refresh-only-expiry-v1",
       AUTH_TOKEN_KEY: input.sessionKey,
       AUTH_TOKEN_KEY_ID: "e2e-current",
       BFF_JWT_KEY_ID: "e2e-bff-a",

@@ -46,7 +46,7 @@ describe("native ledger boundary", () => {
     async (method, operation) => {
       const legacy = { ...profile, ledgerTimeZone: "Asia/Seoul" };
       const latest = { ...legacy, verifiedEmail: "owner@example.test", residenceCountry: "KR", residenceRequired: false, nativeSignupProfileEligible: true };
-      for (const [header, expected] of [[{}, legacy], [{ "x-account-book-profile": "2" }, latest]] as const) {
+      for (const [header, expected] of [[{}, legacy], [{ "x-account-book-profile": "1" }, legacy], [{ "x-account-book-profile": "2" }, latest]] as const) {
         const body = method === "PATCH" ? { nickname: "합성", expectedVersion: 1 } : undefined;
         const response = await setup(latest).controller.handle(operation, request("/api/native/profile", method, body, header));
         expect(response.status).toBe(200);
@@ -69,10 +69,67 @@ describe("native ledger boundary", () => {
     expect((await s.controller.handle("profileUpdate", request(path, "PATCH", selection, v2))).status).toBe(200);
     expect(JSON.parse(new TextDecoder().decode(s.delegatedApiClient.request.mock.calls[1]![0].body))).toEqual(selection);
   });
+  const pilotPath="/api/native/notification-transactions/pilot";
+  it("checks pilot eligibility through an authenticated, body-free Android read",async()=>{
+    const s=setup({eligible:true,sourceApp:"viva.republica.toss"});
+    const r=await s.controller.handle("pilotEligibility",request(pilotPath),{});
+    expect(r.status).toBe(200);expect(await r.json()).toEqual({eligible:true,sourceApp:"viva.republica.toss"});
+    expect(s.delegatedApiClient.request).toHaveBeenCalledWith(expect.objectContaining({scope:"notification:read",clientChannel:"android",userId:id,sessionId:deviceId}));
+  });
+  it.each([["POST","pilotStart",201,{sourceApp:"com.kakaobank.channel"},{eligible:true,sourceApp:"com.kakaobank.channel",remainingMs:4900}],["DELETE","pilotStop",200,{},{closed:true}]] as const)(
+    "delegates the manual pilot %s with no transaction payload",async(method,op,status,input,result)=>{
+      const s=setup(result,status);
+      const r=await s.controller.handle(op,request(pilotPath,method,input),{});
+      expect(r.status).toBe(status);expect(await r.json()).toEqual(result);
+      expect(s.delegatedApiClient.request).toHaveBeenCalledWith(expect.objectContaining({scope:"notification:write",clientChannel:"android",sessionId:deviceId}));
+      expect(new TextDecoder().decode(s.delegatedApiClient.request.mock.calls[0]![0].body)).toBe(JSON.stringify(input));
+      await fails(await s.controller.handle(op,request(pilotPath,method,{...input,unexpected:true}),{}),400,"LEDGER_VALIDATION_FAILED");
+    });
+  it.each([undefined, {}, {sourceApp:"com.kakao.talk"}, {sourceApp:"com.android.shell"}])("rejects an invalid Android pilot start before delegation %j", async body=>{
+    const s=setup();
+    await fails(await s.controller.handle("pilotStart",request(pilotPath,"POST",body)),400,"LEDGER_VALIDATION_FAILED");
+    expect(s.delegatedApiClient.request).not.toHaveBeenCalled();
+  });
   it.each([
-    ["consentGet", "/collector/consent", "GET", undefined, {}, { version: 0,state: "not_granted",noticeVersion: "notification-access-v1" },200],
-    ["consentChange", "/collector/consent", "PATCH", { action: "accept",expectedVersion: 0,noticeVersion: "notification-access-v1" }, {}, { version: 1,state: "granted",noticeVersion: "notification-access-v1" },200],
-    ["consentChange", "/collector/consent", "PATCH", { action: "withdraw",expectedVersion: 1 }, {}, { version: 2,state: "withdrawn",noticeVersion: "notification-access-v1" },200],
+    ["GET","pilotEligibility",200,undefined,{eligible:true}],
+    ["GET","pilotEligibility",200,undefined,{eligible:true,sourceApp:"com.kakao.talk"}],
+    ["POST","pilotStart",201,{sourceApp:"com.kakaobank.channel"},{eligible:true,remainingMs:4900}],
+    ["POST","pilotStart",201,{sourceApp:"com.kakaobank.channel"},{eligible:true,sourceApp:"com.kakaobank.channel",remainingMs:600001}],
+  ] as const)("refuses a %s response without an exact public pilot result",async(method,op,status,body,result)=>{
+    const s=setup(result,status);
+    await fails(await s.controller.handle(op,request(pilotPath,method,body)),502,"LEDGER_SERVICE_UNAVAILABLE");
+  });
+  const event = { eventId: id, collectorVersion: 2, consentVersion: 3, sourceApp: "com.android.shell", parserVersion: "kb-v1", type: "expense", amountKrw: 2000, counterpartyName: "Synthetic Shop", receivedAt: "2026-11-02T01:00:00.000Z" };
+  it.each(["POST", "GET"])("binds notification %s to dedicated scope and exact event receipt", async method => {
+    const output = {eventId:id,transactionId:deviceId,timeNeedsReview:true};
+    const s=setup(output,method === "POST" ? 201 : 200);
+    const path="/api/native/notification-transactions"+(method === "GET" ? `/${id}` : "");
+    const response=await s.controller.handle(method === "POST" ? "notificationsCreate" : "notificationsGet",request(path,method,method === "POST" ? event:undefined),method === "GET" ? {id}:{});
+    expect(response.status).toBe(method === "POST" ? 201 : 200); expect(await response.json()).toEqual(output);
+    expect(s.delegatedApiClient.request).toHaveBeenCalledWith(expect.objectContaining({scope:method === "POST" ? "notification:write":"notification:read",clientChannel:"android",userId:id,sessionId:deviceId}));
+    s.delegatedApiClient.request.mockResolvedValueOnce(Response.json({...output,eventId:deviceId},{status:method === "POST" ? 201:200}));
+    await fails(await s.controller.handle(method === "POST" ? "notificationsCreate":"notificationsGet",request(path,method,method === "POST"?event:undefined),method === "GET"?{id}:{}),502,"LEDGER_SERVICE_UNAVAILABLE");
+  });
+  it("rejects unknown source, identity/raw injection and query before delegation", async () => {
+    const s=setup();
+    for(const change of [{sourceApp:"unknown.application"},{userId:id},{rawText:"private"}])
+      await fails(await s.controller.handle("notificationsCreate",request("/api/native/notification-transactions","POST",{...event,...change})),400,"LEDGER_VALIDATION_FAILED");
+    await fails(await s.controller.handle("notificationsGet",request(`/api/native/notification-transactions/${id}?user=x`),{id}),400,"LEDGER_VALIDATION_FAILED");
+    expect(s.delegatedApiClient.request).not.toHaveBeenCalled();
+  });
+  it("delegates a normalized bank event with trusted identity while preserving the API pilot denial", async()=>{
+    const s=setup({eventId:id,transactionId:deviceId,timeNeedsReview:true},201);
+    const body={...event,sourceApp:"com.kbstar.kbbank"};
+    const response=await s.controller.handle("notificationsCreate",request("/api/native/notification-transactions","POST",body));
+    expect(response.status).toBe(201);
+    expect(s.delegatedApiClient.request).toHaveBeenCalledWith(expect.objectContaining({userId:id,sessionId:deviceId,clientChannel:"android",scope:"notification:write"}));
+    s.delegatedApiClient.request.mockResolvedValueOnce(Response.json(buildApiError({code:"LEDGER_SERVICE_UNAVAILABLE",retryable:true}),{status:503}));
+    await fails(await s.controller.handle("notificationsCreate",request("/api/native/notification-transactions","POST",body)),503,"LEDGER_SERVICE_UNAVAILABLE");
+  });
+  it.each([
+    ["consentGet", "/collector/consent", "GET", undefined, {}, { version: 0,state: "not_granted",noticeVersion: "notification-background-v4" },200],
+    ["consentChange", "/collector/consent", "PATCH", { action: "accept",expectedVersion: 0,noticeVersion: "notification-background-v4" }, {}, { version: 1,state: "granted",noticeVersion: "notification-background-v4" },200],
+    ["consentChange", "/collector/consent", "PATCH", { action: "withdraw",expectedVersion: 1 }, {}, { version: 2,state: "withdrawn",noticeVersion: "notification-background-v4" },200],
     ["collectorGet", "/collector", "GET", undefined, {}, { version: 0, state: "inactive" }, 200],
     ["collectorChange", "/collector", "PATCH", { action: "activate", expectedVersion: 0, replaceExisting: false }, {}, { version: 1, state: "active_here" }, 200],
     ["profileGet", "/profile", "GET", undefined, {}, profile, 200],
@@ -115,7 +172,7 @@ describe("native ledger boundary", () => {
     expect(s.delegatedApiClient.request).not.toHaveBeenCalled();
   });
   it("does not expose private consent output or automatically retry withdrawal", async () => {
-    const s = setup({ version: 1,state: "granted",noticeVersion: "notification-access-v1",deviceId: "private-secret" });
+    const s = setup({ version: 1,state: "granted",noticeVersion: "notification-background-v4",deviceId: "private-secret" });
     await fails(await s.controller.handle("consentGet",request("/api/native/collector/consent")),502,"LEDGER_SERVICE_UNAVAILABLE");
     s.delegatedApiClient.request.mockResolvedValueOnce(Response.json(buildApiError({ code: "COLLECTOR_VERSION_CONFLICT",retryable: true }),{ status: 409 }));
     const response = await s.controller.handle("consentChange",request("/api/native/collector/consent","PATCH",{ action: "withdraw",expectedVersion: 1 }));
@@ -161,6 +218,14 @@ describe("native ledger boundary", () => {
     await fails(await web.handle("profileGet", new Request(origin + "/api/profile", { headers: { cookie: `__Host-ab_session=${selector}` } })), 401, "AUTH_SESSION_EXPIRED");
     expect(s.delegatedApiClient.request).not.toHaveBeenCalled();
   });
+  it.each([["collectorGet","/collector"],["consentGet","/collector/consent"]] as const)(
+    "cannot verify %s with a days-old access token by reading the current route", async (op, path) => {
+      const s = setup();
+      const resolved = await s.sessions.resolve(selector, now);
+      s.sessions.resolve.mockResolvedValueOnce({ ...resolved, accessTokenExpiresAt: new Date(now.getTime() - 2 * 86400_000) });
+      await fails(await s.controller.handle(op, request("/api/native" + path)), 401, "AUTH_SESSION_REFRESH_REQUIRED");
+      expect(s.delegatedApiClient.request).not.toHaveBeenCalled();
+    });
   it("rejects stale user and near-expiry session without refreshing or forwarding", async () => {
     const s = setup();
     await fails(await s.controller.handle("transactionsCreate", request("/api/native/transactions", "POST", input, { "x-account-book-user": deviceId })), 401, "AUTH_SESSION_EXPIRED");

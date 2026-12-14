@@ -20,6 +20,7 @@
     },
     "plugins": [
       "expo-router",
+      "./tooling/with-brand-launch.cjs",
       ["expo-secure-store", { "configureAndroidBackup": true }]
     ],
     "experiments": { "typedRoutes": false }

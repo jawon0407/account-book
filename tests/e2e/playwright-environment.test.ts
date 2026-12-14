@@ -2,6 +2,21 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildPlaywrightServerEnvironments } from "./playwright-environment.js";
 
+test("only the local bill device scenario receives a synthetic intake grant for its disposable identity", () => {
+  const input = { inherited: { notification_ingestion_mode: "live-pilot" }, apiDatabaseUrl: "fixture-api",
+    baseURL: "https://localhost:3419", databaseUrl: "fixture-web", csrfKey: "csrf", sessionKey: "session",
+    delegatedPrivateKey: "private", delegatedPublicKey: "public" };
+  const {api,web,idp} = buildPlaywrightServerEnvironments({...input,billScenario:true});
+  assert.equal(api.NOTIFICATION_INGESTION_MODE, "synthetic");
+  assert.equal(api.NOTIFICATION_TEST_USER_ID, "123e4567-e89b-42d3-a456-426614174001");
+  assert.equal(api.NODE_ENV, "development");
+  const ordinary = buildPlaywrightServerEnvironments(input);
+  for (const child of [web,idp,...Object.values(ordinary)])
+    assert.ok(!Object.keys(child).some(k=>k.toUpperCase().startsWith("NOTIFICATION_")));
+  assert.equal(api.notification_ingestion_mode, undefined);
+  assert.throws(()=>buildPlaywrightServerEnvironments({...input,billScenario:true,baseURL:"https://example.test"}));
+});
+
 test("Playwright server environments isolate mixed-case trust-boundary input and map only explicit delegated values", () => {
   const inherited = {
     api_database_url: "inherited-api-database",

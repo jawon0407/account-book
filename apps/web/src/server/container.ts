@@ -24,6 +24,10 @@ import { PostgresAuthRepository } from "./persistence/postgres-auth-repository.j
 import { SessionService } from "./session/session-service.js";
 import { NativeAuthController } from "./native-auth/native-controller.js";
 import { NativeRateLimiter } from "./native-auth/native-rate-limiter.js";
+import { NativeEntryController } from "./native-auth/native-entry-controller.js";
+import { NativeEntryService } from "./native-auth/native-entry-service.js";
+import { PostgresNativeFlowRepository } from "./persistence/postgres-native-flow-repository.js";
+import { NativeRegistration } from "./native-auth/native-registration.js";
 import { DelegatedJwtSigner } from "./security/delegated-jwt-signer.js";
 import type { TokenKeyring } from "./security/token-envelope.js";
 
@@ -242,6 +246,7 @@ function databaseClient(connectionString: string): ReturnType<typeof createDatab
 export type RequestContainer = Readonly<{
   authController: AuthController;
   nativeAuthController: NativeAuthController;
+  nativeEntryController: NativeEntryController;
   coreController: CoreController;
   nativeCoreController: CoreController;
   bankController: BankController;
@@ -281,7 +286,8 @@ export function createRequestContainer(environment: Readonly<Record<string, stri
     const nativeLimiter = new NativeRateLimiter((text, values) => databaseClient(databaseUrl).$client.query(text, values), csrfKey);
     const email = new EmailAuthService(provider, sessions, repository, tokenKeyring);
     const oauth = new OAuthService(repository, provider, sessions, tokenKeyring);
-    const recovery = new PasswordRecoveryService(repository, provider, tokenKeyring);
+    const registration = new NativeRegistration((text, values) => databaseClient(databaseUrl).$client.query(text, values), tokenKeyring);
+    const recovery = new PasswordRecoveryService(repository, provider, tokenKeyring, registration);
     const delegatedJwtSigner = new DelegatedJwtSigner({
       keyId: signingKey.keyId,
       privateKey: signingKey.privateKey,
@@ -306,10 +312,26 @@ export function createRequestContainer(environment: Readonly<Record<string, stri
       delegatedJwtSigner,
       delegatedApiClient,
       authController,
+      nativeEntryController: new NativeEntryController(runtime.origin, new NativeEntryService({
+        origin: runtime.origin, keyring: tokenKeyring,
+        flows: new PostgresNativeFlowRepository((text, values) => databaseClient(databaseUrl).$client.query(text, values)),
+        email, oauth, recovery, registration, sessions: androidSessions, provider, enabledProviders: runtime.enabledProviders,
+        now: () => new Date(),
+        // Current shipped identity is development-only. Production app links/signing need a separate reviewed configuration.
+        available: environment.NODE_ENV !== "production",
+      }), nativeLimiter),
       nativeAuthController: new NativeAuthController({
         origin: runtime.origin, now: () => new Date(), provider,
         sessions: androidSessions,
         limiter: nativeLimiter,
+        reminderProviderPolicy: environment.AUTH_REMINDER_PROVIDER_POLICY,
+        reminderAllowed: async (digest, scope) => {
+          const { rows } = await databaseClient(databaseUrl).$client.query(
+            "select app_private.reminder_allowed($1,$2,$3,$4,$5) as allowed",
+            [Buffer.from(digest), scope.userId, scope.deviceId, scope.collectorVersion, scope.consentVersion]);
+          if (rows.length !== 1 || typeof rows[0]?.allowed !== "boolean") throw new Error("REMINDER_UNAVAILABLE");
+          return rows[0].allowed;
+        },
       }),
       // A6 공식 endpoint/공급자 검증 전에는 연결 시작을 활성화하지 않는다.
       bankController: new BankController({ configuredOrigin: runtime.origin, csrfKey, now: () => new Date(), sessions, delegatedApiClient, authorizationEndpoint: bankE2eEndpoint(environment)?.href ?? null }),

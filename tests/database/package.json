@@ -6,7 +6,7 @@
   "scripts": {
     "prepare:e2e": "tsx prepare-auth-e2e.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc --project tsconfig.chain.json"
   },
   "dependencies": {
     "@account-book/contracts": "workspace:*",

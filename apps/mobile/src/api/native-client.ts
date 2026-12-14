@@ -6,12 +6,16 @@ import {
   NativeSessionSchema,
   NativeSessionTokenSchema,
   NativeSignInInputSchema,
+  ReminderScopeSchema, ReminderVerdictSchema, type ReminderScope,
   TransactionListQuerySchema,
   TransactionListResponseSchema,
+  type TransactionListQuery,
 } from "@account-book/contracts";
 import { ClientError } from "./client-error";
 import { NativeLedgerClient } from "./native-ledger-client";
 import { NativeCollectorClient } from "./native-collector-client";
+import { NativeNotificationClient } from "./native-notification-client";
+import { NativeEntryClient } from "./native-entry-client";
 
 /** 빌드에 고정한 하나의 서버에만 요청한다. 토큰·origin을 UI에서 임의로 바꿀 수 없다. */
 export class NativeClient {
@@ -19,6 +23,8 @@ export class NativeClient {
   private readonly http: KyInstance;
   public readonly ledger: NativeLedgerClient;
   public readonly collector: NativeCollectorClient;
+  public readonly notifications: NativeNotificationClient;
+  public readonly entry: NativeEntryClient;
   /** @param origin HTTPS origin만 허용. @param transport 테스트용 HTTP 경계, 실제 앱은 OS fetch 사용. */
   public constructor(
     origin: string,
@@ -50,6 +56,10 @@ export class NativeClient {
     this.ledger = new NativeLedgerClient((path, method, schema, token, body) =>
       this.call(path, method, schema, token, body),
     );
+    this.entry = new NativeEntryClient((path, method, schema, token, body) => this.call(path, method, schema, token, body));
+    this.notifications = new NativeNotificationClient((path, method, schema, token, body) =>
+      this.call(path, method, schema, token, body),
+    );
     this.collector = new NativeCollectorClient(
       (path, method, schema, token, body) =>
         this.call(path, method, schema, token, body),
@@ -72,6 +82,9 @@ export class NativeClient {
   public session(token: string) {
     return this.call("auth/session", "GET", NativeSessionSchema, token);
   }
+  public reminderAuthority(token: string, scope: ReminderScope) {
+    return this.call("auth/reminder-authority", "POST", ReminderVerdictSchema, token, ReminderScopeSchema.parse(scope));
+  }
   /** @param token 현재 토큰. 회전 요청은 재시도하지 않으며 성공 토큰만 교체 저장해야 한다. */
   public refresh(token: string) {
     return this.call(
@@ -93,8 +106,9 @@ export class NativeClient {
     );
   }
   /** @param token 현재 세션. @param cursor 서버가 준 다음 페이지 값, URL로 해석하지 않는다. */
-  public transactions(token: string, cursor?: string) {
+  public transactions(token: string, cursor?: string, filters: Omit<TransactionListQuery, "cursor" | "limit"> = {}) {
     const query = TransactionListQuerySchema.safeParse({
+      ...filters,
       ...(cursor === undefined ? {} : { cursor }),
       limit: 50,
     });
@@ -104,6 +118,9 @@ export class NativeClient {
       limit: "50",
       ...(cursor === undefined ? {} : { cursor }),
     });
+    for (const [key, value] of Object.entries(query.data)) {
+      if (value !== undefined) parameters.set(key, String(value));
+    }
     return this.call(
       `transactions?${parameters.toString()}`,
       "GET",
@@ -114,7 +131,7 @@ export class NativeClient {
   /** 고정 경로 소비자 전용. 외부 응답은 최대 1MiB·JSON·공유 schema를 통과해야 한다. */
   private async call<T>(
     path: string,
-    method: "GET" | "POST" | "PATCH",
+    method: "GET" | "POST" | "PATCH" | "DELETE",
     schema: z.ZodType<T>,
     token?: string,
     body?: unknown,
@@ -144,7 +161,7 @@ export class NativeClient {
   /** 헤더와 본문 읽기를 같은 AbortSignal에 묶는다. timeout은 외부 call이 전체에 적용한다. */
   private async perform<T>(
     path: string,
-    method: "GET" | "POST" | "PATCH",
+    method: "GET" | "POST" | "PATCH" | "DELETE",
     schema: z.ZodType<T>,
     signal: AbortSignal,
     token?: string,
