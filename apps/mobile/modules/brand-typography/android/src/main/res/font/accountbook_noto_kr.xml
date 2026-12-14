@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One offline font file. A real variation is selected even for intermediate weights. -->
+<font-family xmlns:app="http://schemas.android.com/apk/res-auto">
+    <font app:font="@font/noto_sans_kr_variable" app:fontStyle="normal" app:fontWeight="100" app:fontVariationSettings="'wght' 100" />
+    <font app:font="@font/noto_sans_kr_variable" app:fontStyle="normal" app:fontWeight="200" app:fontVariationSettings="'wght' 200" />
+    <font app:font="@font/noto_sans_kr_variable" app:fontStyle="normal" app:fontWeight="300" app:fontVariationSettings="'wght' 300" />
+    <font app:font="@font/noto_sans_kr_variable" app:fontStyle="normal" app:fontWeight="400" app:fontVariationSettings="'wght' 400" />
+    <font app:font="@font/noto_sans_kr_variable" app:fontStyle="normal" app:fontWeight="500" app:fontVariationSettings="'wght' 500" />
+    <font app:font="@font/noto_sans_kr_variable" app:fontStyle="normal" app:fontWeight="600" app:fontVariationSettings="'wght' 600" />
+    <font app:font="@font/noto_sans_kr_variable" app:fontStyle="normal" app:fontWeight="700" app:fontVariationSettings="'wght' 700" />
+    <font app:font="@font/noto_sans_kr_variable" app:fontStyle="normal" app:fontWeight="800" app:fontVariationSettings="'wght' 800" />
+    <font app:font="@font/noto_sans_kr_variable" app:fontStyle="normal" app:fontWeight="900" app:fontVariationSettings="'wght' 900" />
+</font-family>
