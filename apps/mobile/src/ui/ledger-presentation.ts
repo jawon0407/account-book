@@ -14,9 +14,11 @@ export function transactionLabel(row: Transaction) {
         : row.kind === "opening_balance"
           ? "시작 잔액"
           : "계좌 이체";
+  // Some Android runtimes do not group BigInt digits through Intl.
+  const groupedAmount = BigInt(row.amountKrw).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   return {
     title: row.counterpartyName ?? "거래 상대 미확인",
-    amount: `${income ? "+" : "−"}${BigInt(row.amountKrw).toLocaleString("ko-KR")}원`,
+    amount: `${income ? "+" : "−"}${groupedAmount}원`,
     detail: `${row.occurredOn} · ${kind}`,
     unassigned: [
       row.accountId === null ? "계좌 미지정" : null,
