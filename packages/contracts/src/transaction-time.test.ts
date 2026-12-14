@@ -16,10 +16,11 @@ it("accepts an explicit manual instant while preserving date-only request compat
 it.each([{ source: "notification" }, { ledgerTimeZone: "UTC" }, { occurredAt: "2026-10-16T06:53:01.000Z" }, { sourceTimeZone: "+09:00" }])("rejects invented source/zone or precision %#", extra => {
   expect(CreateTransactionInputSchema.safeParse({ ...create, time: { ...manual, ...extra } }).success).toBe(false);
 });
-it("requires a date with explicit time correction and accepts a deliberate time clear", () => {
+it("accepts a time-only correction while requiring a date for deliberate time clear", () => {
   expect(UpdateTransactionInputSchema.parse({ expectedVersion: 1, occurredOn: "2026-10-17", time: null }).time).toBeNull();
   expect(UpdateTransactionInputSchema.parse({ expectedVersion: 1, occurredOn: "2026-10-16", time: manual }).time).toEqual(manual);
-  for (const time of [null, manual]) expect(UpdateTransactionInputSchema.safeParse({ expectedVersion: 1, time }).success).toBe(false);
+  expect(UpdateTransactionInputSchema.parse({ expectedVersion: 1, time: manual }).time).toEqual(manual);
+  expect(UpdateTransactionInputSchema.safeParse({ expectedVersion: 1, time: null }).success).toBe(false);
 });
 it("accepts stored time without recalculating historical calendar dates", () => {
   // A later tzdb update must not rewrite or reject the already-stored calendar snapshot on reads.

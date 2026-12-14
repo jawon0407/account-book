@@ -54,6 +54,60 @@ async function ready(workspace: ManualWorkspace) {
 }
 
 describe("account-owned manual workspace", () => {
+  it("uses a profile edit's new zone immediately across tabs and ignores the departed owner's later save",async()=>{
+    const {workspace}=fixture();await ready(workspace);workspace.selectTab("profile");
+    await workspace.acceptProfileSave({...profile,version:2,residenceCountry:"US",ledgerTimeZone:"America/New_York"});
+    workspace.selectTab("analysis"); expect(workspace.snapshot().context?.ledgerTimeZone).toBe("America/New_York");
+    workspace.acceptSession({status:"ready",userId:other});
+    await workspace.acceptProfileSave({...profile,version:3,ledgerTimeZone:"Asia/Tokyo"});
+    expect(workspace.snapshot().profile).toBeNull();
+  });
+  it("returns to the originating dashboard tab and forgets it on account change", async () => {
+    const { workspace } = fixture();
+    await ready(workspace);
+    expect(workspace.snapshot().tab).toBe("home");
+    workspace.selectTab("profile");
+    workspace.open("residence");
+    workspace.returnFromResidence();
+    expect(workspace.snapshot()).toMatchObject({screen:"ledger", tab:"profile"});
+    workspace.open("collector");
+    workspace.open("ledger");
+    expect(workspace.snapshot().tab).toBe("profile");
+    workspace.selectTab("analysis");
+    workspace.acceptSession({status:"verifying"});
+    workspace.acceptSession({status:"ready",userId:user});
+    expect(workspace.snapshot().tab).toBe("analysis");
+    workspace.acceptSession({status:"ready",userId:other});
+    expect(workspace.snapshot().tab).toBe("home");
+  });
+  it("keeps the collector return target during a failed load and retry, then clears it on logout", async () => {
+    const { workspace, api } = fixture();
+    workspace.acceptSession({ status: "ready", userId: user });
+    workspace.open("collector"); workspace.open("residence");
+    api.profile.mockRejectedValueOnce(new ClientError("NETWORK"));
+    await workspace.load();
+    expect(workspace.snapshot()).toMatchObject({screen:"residence",residenceReturnTo:"collector",error:"NETWORK",profile:null});
+    await workspace.load();
+    expect(workspace.snapshot().error).toBeNull();
+    workspace.returnFromResidence();
+    expect(workspace.snapshot().screen).toBe("collector");
+    workspace.acceptSession({ status: "signed_out" });
+    expect(workspace.snapshot().residenceReturnTo).toBe("manual");
+    expect(api.updateProfile).not.toHaveBeenCalled();
+  });
+  it.each(["manual", "collector"] as const)("returns to %s after residence save without creating a transaction or changing the draft", async screen => {
+    const {workspace,api} = fixture(); await ready(workspace);
+    workspace.edit({amount:"20,000",memo:"unfinished"});
+    const draft = workspace.snapshot().draft;
+    workspace.open(screen); workspace.open("residence");
+    await workspace.setResidence("Asia/Seoul", "KR");
+    expect(api.updateProfile).toHaveBeenCalledExactlyOnceWith({
+      ledgerTimeZone: "Asia/Seoul", residenceCountry: "KR", expectedVersion: 1,
+    });
+    expect(workspace.snapshot().screen).toBe(screen);
+    expect(workspace.snapshot().draft).toEqual(draft);
+    expect(api.createTransaction).not.toHaveBeenCalled();
+  });
   it("preserves manual draft through collector settings and clears it on logout", async () => {
     const { workspace } = fixture();
     await ready(workspace);

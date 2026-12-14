@@ -5,6 +5,7 @@ import { CoreBoundaryError } from "./http-boundary.js";
 export function transactionTarget(search: URLSearchParams): `/${string}` {
   const entries = [...search.entries()], values: Record<string, unknown> = Object.fromEntries(entries);
   if (new Set(entries.map(([key]) => key)).size !== entries.length) throw new CoreBoundaryError("LEDGER_VALIDATION_FAILED", 400);
+  for(const key of ["accountIds","categoryIds"]) if(typeof values[key] === "string") values[key] = values[key].split(",");
   if (values.limit !== undefined) {
     if (typeof values.limit !== "string" || !/^[1-9]\d{0,2}$/u.test(values.limit)) throw new CoreBoundaryError("LEDGER_VALIDATION_FAILED", 400);
     values.limit = Number(values.limit);

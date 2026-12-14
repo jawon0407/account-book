@@ -6,7 +6,9 @@ import { CoreError } from "../core/core-error.js";
 const Payload = z.object({ v: z.literal(2), date: LocalDateSchema, at: UtcInstantSchema.nullable(), id: LedgerIdSchema, binding: z.string().regex(/^[a-f0-9]{64}$/u) }).strict();
 /** @param userId 인증 소유자. @param query 정규화 필터. @returns 페이지 크기와 무관한 데이터 집합 결속값; 인증 서명은 아니다. */
 function binding(userId: string, query: TransactionListQuery): string {
-  return createHash("sha256").update(JSON.stringify([userId, query.accountId ?? null, query.categoryId ?? null, query.from ?? null, query.to ?? null, query.type ?? null])).digest("hex");
+  return createHash("sha256").update(JSON.stringify([userId, query.accountId ?? null, query.categoryId ?? null, query.from ?? null, query.to ?? null, query.type ?? null,
+    ...(query.review ? [query.review] : []),
+    ...(query.accountIds || query.categoryIds ? [{accounts:query.accountIds ?? null,categories:query.categoryIds ?? null}] : [])])).digest("hex");
 }
 /** @param userId 인증 소유자. @param query 필터. @param last 마지막 공개 행의 정렬키. @returns 금융 내용/소유자 원문이 없는 다음 페이지 커서. */
 export function encodeCursor(userId: string, query: TransactionListQuery, last: { occurredOn: string; id: string; time?: { occurredAt: string | null } | undefined }): string {

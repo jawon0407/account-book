@@ -22,6 +22,7 @@ export const CreateCategoryInputSchema = z.object({
   kind: CategoryKindSchema,
   name: CategoryNameSchema,
   sortOrder: CategorySortOrderSchema,
+  parentId: LedgerIdSchema.nullable().optional(),
 }).strict();
 export type CreateCategoryInput = z.infer<typeof CreateCategoryInputSchema>;
 
@@ -46,6 +47,7 @@ export type ArchiveCategoryInput = z.infer<typeof ArchiveCategoryInputSchema>;
 
 /** 응답 모양만 검사한다. UUID만으로 소유권을 증명할 수 없어 향후 API가 사용자별 조회와 종류 일치를 확인해야 한다. */
 export const CategorySchema = z.object({
+  parentId: LedgerIdSchema.nullable().optional(),
   archivedAt: TimestampSchema.nullable(),
   createdAt: TimestampSchema,
   id: LedgerIdSchema,

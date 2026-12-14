@@ -9,7 +9,7 @@ import { UserDatabase } from "../core/user-database.js";
 
 /** @param row 내부 DB 행. @returns 공개 카테고리 필드만 계약으로 검증한 값. */
 function category(row: Record<string, unknown>): Category {
-  return CategorySchema.parse({ id: row.id, kind: row.kind, name: row.name, sortOrder: row.sort_order,
+  return CategorySchema.parse({ id: row.id, kind: row.kind, name: row.name, sortOrder: row.sort_order, parentId: row.parent_id ?? null,
     version: safeInteger(row.version), archivedAt: row.archived_at === null ? null : isoTimestamp(row.archived_at),
     createdAt: isoTimestamp(row.created_at), updatedAt: isoTimestamp(row.updated_at) });
 }
@@ -29,8 +29,13 @@ export class CategoriesRepository {
   public create(userId: string, input: CreateCategoryInput): Promise<Category> {
     const value = CreateCategoryInputSchema.parse(input);
     return this.database.run(userId, client => idempotentCreate(client, userId, "create_category", value.idempotencyKey,
-      { kind: value.kind, name: value.name, sortOrder: value.sortOrder }, CategorySchema, async () => {
-        const created = await client.query("insert into finance.transaction_categories(user_id,kind,name,sort_order) values($1,$2,$3,$4) returning *", [userId, value.kind, value.name, value.sortOrder]);
+      { kind: value.kind, name: value.name, sortOrder: value.sortOrder, ...(value.parentId ? { parentId: value.parentId } : {}) }, CategorySchema, async () => {
+        if(value.parentId) {
+          const parent = (await client.query("select parent_id,archived_at from finance.transaction_categories where user_id=$1 and id=$2 and kind=$3 for update",[userId,value.parentId,value.kind])).rows[0];
+          if(!parent) throw new CoreError("LEDGER_NOT_FOUND",404);
+          if(parent.parent_id !== null || parent.archived_at !== null) throw new CoreError("LEDGER_CATEGORY_UNAVAILABLE",409);
+        }
+        const created = await client.query("insert into finance.transaction_categories(user_id,kind,name,sort_order,parent_id) values($1,$2,$3,$4,$5) returning *", [userId, value.kind, value.name, value.sortOrder, value.parentId ?? null]);
         return category(created.rows[0]);
       }));
   }
@@ -41,6 +46,11 @@ export class CategoriesRepository {
   /** @param userId 소유자. @param id 분류. @param input 변경 및 버전. @param archive 보관 여부. @returns 성공한 최종 행. */
   private change(userId: string, id: string, input: UpdateCategoryInput, archive: boolean): Promise<Category> {
     return this.database.run(userId, async client => {
+      if(archive) {
+        await client.query("select id from finance.transaction_categories where user_id=$1 and id=$2 for update",[userId,id]);
+        const children=await client.query("select 1 from finance.transaction_categories where user_id=$1 and parent_id=$2 and archived_at is null limit 1",[userId,id]);
+        if(children.rowCount) throw new CoreError("LEDGER_CATEGORY_UNAVAILABLE",409);
+      }
       const result = archive
         ? await client.query("update finance.transaction_categories set archived_at=now() where user_id=$1 and id=$2 and version=$3 and archived_at is null returning *", [userId, id, input.expectedVersion])
         : await client.query("update finance.transaction_categories set name=coalesce($4,name),sort_order=coalesce($5,sort_order) where user_id=$1 and id=$2 and version=$3 and archived_at is null returning *", [userId, id, input.expectedVersion, input.name, input.sortOrder]);

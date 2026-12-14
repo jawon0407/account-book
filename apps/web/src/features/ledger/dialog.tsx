@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import styles from "./ledger.module.css";
 
 /**
@@ -8,11 +8,12 @@ import styles from "./ledger.module.css";
  */
 export function LedgerDialog({ title, children, onClose }: Readonly<{ title: string; children: ReactNode; onClose(): void }>) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   useEffect(() => {
     const previous = document.activeElement;
     const dialog = ref.current;
     dialog?.showModal();
     return () => { dialog?.close(); if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
   }, []);
-  return <dialog ref={ref} className={styles.dialog} aria-labelledby="ledger-dialog-title" onCancel={(event) => { event.preventDefault(); onClose(); }}><h2 id="ledger-dialog-title">{title}</h2>{children}</dialog>;
+  return <dialog ref={ref} className={styles.dialog} aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); onClose(); }}><h2 id={titleId}>{title}</h2>{children}</dialog>;
 }

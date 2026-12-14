@@ -1,4 +1,5 @@
-import { Text, View } from "react-native";
+import { View } from "react-native";
+import { Text } from "./app-typography";
 import type { ManualDraft, ManualContext } from "../ledger/manual-input";
 import {
   resolveManualClock,
@@ -6,6 +7,7 @@ import {
 } from "../ledger/manual-time";
 import { Action, ChoiceField, Field } from "./form-controls";
 import { common } from "./theme";
+import { categoryChoices } from "../ledger/category-label";
 
 /** @param draft 메모리 초안. @param context 현재 계정의 선택 자료. 실제 저장은 상위 화면만 수행한다. */
 export function ManualEntryFields({
@@ -133,7 +135,7 @@ export function ManualEntryFields({
         disabled={locked}
         options={[
           { id: null, name: "미분류" },
-          ...context.categories
+          ...categoryChoices(context.categories)
             .filter(
               (item) => item.archivedAt === null && item.kind === draft.type,
             )

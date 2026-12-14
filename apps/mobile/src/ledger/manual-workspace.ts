@@ -12,10 +12,13 @@ type Api = Pick<
   SessionManager,
   "profile" | "updateProfile" | "accounts" | "categories" | "createTransaction"
 >;
-type Screen = "ledger" | "manual" | "residence" | "collector";
+type Screen = "ledger" | "manual" | "residence" | "collector" | "settings";
+export type DashboardTab = "home" | "ledger" | "analysis" | "profile";
 type State = Readonly<{
   ownerId: string | null;
   screen: Screen;
+  tab: DashboardTab;
+  residenceReturnTo: Exclude<Screen, "residence">;
   entry: ManualEntry | null;
   draft: ManualDraft | null;
   context: ManualContext | null;
@@ -28,6 +31,8 @@ type State = Readonly<{
 const empty = (): State => ({
   ownerId: null,
   screen: "ledger",
+  tab: "home",
+  residenceReturnTo: "manual",
   entry: null,
   draft: null,
   context: null,
@@ -104,6 +109,14 @@ export class ManualWorkspace {
     }
     this.ready = true;
   }
+  /** Apply a confirmed edit to the same owner's live ledger; invalidate older in-flight reads. */
+  public async acceptProfileSave(profile: Profile): Promise<void> {
+    if (!this.ready || profile.id !== this.state.ownerId || profile.version < (this.state.profile?.version ?? 0)) return;
+    const context = this.state.context;
+    this.epoch++; this.pending = null;
+    this.publish({profile, listVersion:this.state.listVersion+1, ...(context ? {context:{...context,ledgerTimeZone:profile.ledgerTimeZone??null}}:{})});
+    if (!context) await this.load();
+  }
   /** 현재 계정의 선택 목록/거주 기준을 재조회한다. 늦은 결과는 epoch로 폐기한다. */
   public load(): Promise<void> {
     if (!this.ready || !this.state.ownerId) return Promise.resolve();
@@ -170,6 +183,11 @@ export class ManualWorkspace {
     });
     return true;
   }
+  /** Keep navigation in the account-owned workspace across OS settings and revalidation. */
+  public selectTab(tab: DashboardTab): void {
+    if (this.ready && this.state.screen === "ledger" && this.state.tab !== tab)
+      this.publish({ tab });
+  }
   /** @param screen 이동 대상. 완료된 기록은 새 입력을 명시적으로 열 때에만 초기화한다. */
   public open(screen: Screen): void {
     if (!this.ready) return;
@@ -181,7 +199,19 @@ export class ManualWorkspace {
       this.state.entry.beginNew();
       this.publish({ draft: this.blank() });
     }
-    this.publish({ screen });
+    this.publish({
+      screen,
+      ...(screen === "residence" && this.state.screen !== "residence"
+        ? {
+            residenceReturnTo: this.state.screen,
+          }
+        : {}),
+    });
+  }
+  /** 저장·취소·Android 뒤로가기가 동일한 진입 화면으로 돌아가며 판독은 시작하지 않는다. */
+  public returnFromResidence(): void {
+    if (this.state.screen === "residence")
+      this.open(this.state.residenceReturnTo);
   }
   /** 검증된 초안을 한 번 전송하며 성공한 경우에만 목록 재조회 버전을 올린다. */
   public async submit(): Promise<void> {
@@ -246,7 +276,7 @@ export class ManualWorkspace {
         navigationEpoch === this.navigationEpoch &&
         this.state.screen === "residence"
       )
-        this.open("manual");
+        this.returnFromResidence();
     });
   }
   private async saveProfile(

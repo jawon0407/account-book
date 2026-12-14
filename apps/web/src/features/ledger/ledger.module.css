@@ -12,7 +12,7 @@
 .headerInner { max-width: 1440px; min-height: 76px; padding: 12px 32px; margin: auto; display: flex; align-items: center; gap: 32px; }
 .brand { display: flex; align-items: center; gap: 12px; font-size: 1.25rem; font-weight: 700; letter-spacing: -0.025em; white-space: nowrap; }
 .brandMark { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 8px; background: var(--book-accent); color: white; }
-.nav { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: calc(100% - 32px); margin: 32px auto 0; padding: 4px; background: #eef1f2; border-radius: 8px; }
+.nav { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; width: fit-content; max-width: calc(100% - 32px); margin: 32px auto 0; padding: 4px; background: #eef1f2; border-radius: 8px; }
 .nav a { min-height: 44px; padding: 12px 24px; border-radius: 8px; font-weight: 600; white-space: nowrap; }
 .nav a:hover { background: #f0f4f5; }
 .nav a[aria-current="page"] { background: var(--book-accent); color: white; }
@@ -74,6 +74,24 @@
 .filters label { display: flex; flex-direction: column; gap: 8px; font-weight: 600; min-width: 0; flex: 1 1 160px; }
 .filters :is(input, select) { font-weight: 400; }
 .filters .actions { flex-wrap: wrap; }
+.filterHint { flex-basis: 100%; margin: 0; color: #536873; }
+.multiChoice { flex: 1 1 280px; min-width: 0; max-height: 220px; overflow-y: auto; border: 1px solid #dce4e8; border-radius: 8px; padding: 12px; }
+.multiChoice legend { font-weight: 600; padding: 0 4px; }
+.filters .multiChoice label { display: flex; flex-direction: row; align-items: center; gap: 8px; min-height: 44px; font-weight: 400; overflow-wrap: anywhere; }
+.multiChoice input[type="checkbox"] { width: 20px; height: 20px; min-height: 20px; flex-shrink: 0; accent-color: #087f83; }
+.managementList, .candidateList { padding: 0; margin: 0; list-style: none; }
+.managementList > li { padding: 24px; border-bottom: 1px solid #dce4e8; overflow-wrap: anywhere; }
+.managementList > li:last-child { border-bottom: 0; }
+.managementList h3 { margin: 0 0 8px; font-size: 1.125rem; }
+.managementList p { margin: 8px 0 16px; }
+.candidateList > li { padding: 12px 0; }
+.form .weekdays { flex-direction: row; flex-wrap: wrap; gap: 12px; }
+.form label > :is(input:not([type="checkbox"]), select, textarea) { display: block; width: 100%; margin-top: 8px; }
+.summaryTotals { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 24px; padding: 24px; margin: 0; }
+.summaryTotals dt { color: #536873; }
+.summaryTotals dd { margin: 4px 0 0; font-size: 1.25rem; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.summaryHint { padding: 0 24px 24px; color: #536873; margin: 0; max-width: 90ch; }
+.table caption { text-align: left; padding: 16px 24px; font-weight: 600; }
 .transactionTable th:first-child { min-width: 136px; }
 .transactionTable { min-width: 780px; }
 .date { white-space: nowrap; font-variant-numeric: tabular-nums; }

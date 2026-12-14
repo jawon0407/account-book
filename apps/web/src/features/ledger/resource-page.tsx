@@ -5,6 +5,7 @@ import type { Account, Category } from "@account-book/contracts";
 import { useLedgerApi, useLedgerUser } from "./session.js";
 import { coreKeys, resourceQuery, type Resource } from "./query-options.js";
 import { ResourceDialog } from "./resource-dialog.js";
+import { OpeningBalanceDialog } from "./opening-balance-dialog.js";
 import { Feedback, Loading } from "./feedback.js";
 import styles from "./ledger.module.css";
 
@@ -19,6 +20,7 @@ export function ResourcePage({ resource }: Readonly<{ resource: Resource }>) {
   const [kind, setKind] = useState("all");
   const [selected, setSelected] = useState<{ item?: Account | Category; archive?: boolean } | null>(null);
   const [message, setMessage] = useState("");
+  const [baselineAccount, setBaselineAccount] = useState<Account | null>(null);
   const query = useQuery(resourceQuery(userId, resource, includeArchived, useLedgerApi()));
   const account = resource === "accounts";
   const noun = account ? "계좌" : "카테고리";
@@ -35,10 +37,11 @@ export function ResourcePage({ resource }: Readonly<{ resource: Resource }>) {
       <div className={styles.toolbar}><h2>등록한 {noun}</h2><label><input type="checkbox" checked={includeArchived} onChange={(e) => setIncludeArchived(e.target.checked)} />보관 항목 포함</label><label>종류 필터<select value={kind} onChange={(e) => setKind(e.target.value)}><option value="all">모든 종류</option>{(account ? ["bank", "cash", "card"] : ["income", "expense"]).map((value) => <option value={value} key={value}>{kindLabels[value]}</option>)}</select></label><button className={styles.button} disabled={query.isFetching} onClick={() => { void query.refetch(); }}>새로고침</button></div>
       {query.isPending ? <Loading /> : query.isError ? <div className={styles.loading}><Feedback error message="목록을 불러오지 못했어요. 연결을 확인하고 새로고침해 주세요." /></div> : <>
         {query.isFetching && <p className={styles.hint} role="status">최신 정보를 확인하는 중…</p>}
-        {items.length === 0 ? <div className={styles.empty}><h3>{query.data?.items.length ? "조건에 맞는 항목이 없어요" : `등록한 ${noun}가 없어요`}</h3><p>{query.data?.items.length ? "종류 필터를 바꿔 확인해 보세요." : account ? "첫 계좌를 추가하고 장부 정리를 시작해 보세요." : "식비, 교통비, 월급 등 나만의 분류를 추가해 보세요."}</p><button className={styles.button} onClick={() => setSelected({})}>{noun} 추가</button></div> : <div className={styles.tableScroll} role="region" aria-label={`${noun} 표`} tabIndex={0}><table className={styles.table}><thead><tr><th scope="col">{noun} 이름</th><th scope="col">종류</th><th scope="col" className={styles.number}>{account ? "장부 잔액" : "정렬 순서"}</th><th scope="col">상태</th><th scope="col">관리</th></tr></thead><tbody>{items.map((item) => <tr key={item.id}><td className={styles.name}>{item.name}</td><td>{kindLabels[item.kind]}</td><td className={styles.number}>{"currentBalanceKrw" in item ? `${krw.format(item.currentBalanceKrw)}원` : item.sortOrder}</td><td><span className={`${styles.badge} ${item.archivedAt ? styles.archived : ""}`}>{item.archivedAt ? "보관됨" : "사용 중"}</span></td><td><div className={styles.rowActions}><button className={styles.button} disabled={Boolean(item.archivedAt) || query.isFetching} onClick={() => setSelected({ item })}>수정</button><button className={styles.button} disabled={Boolean(item.archivedAt) || query.isFetching} onClick={() => setSelected({ item, archive: true })}>보관</button></div></td></tr>)}</tbody></table></div>}
+        {items.length === 0 ? <div className={styles.empty}><h3>{query.data?.items.length ? "조건에 맞는 항목이 없어요" : `등록한 ${noun}가 없어요`}</h3><p>{query.data?.items.length ? "종류 필터를 바꿔 확인해 보세요." : account ? "첫 계좌를 추가하고 장부 정리를 시작해 보세요." : "식비, 교통비, 월급 등 나만의 분류를 추가해 보세요."}</p><button className={styles.button} onClick={() => setSelected({})}>{noun} 추가</button></div> : <div className={styles.tableScroll} role="region" aria-label={`${noun} 표`} tabIndex={0}><table className={styles.table}><thead><tr><th scope="col">{noun} 이름</th><th scope="col">종류</th><th scope="col" className={styles.number}>{account ? "기록 순변동" : "정렬 순서"}</th><th scope="col">상태</th><th scope="col">관리</th></tr></thead><tbody>{items.map((item) => <tr key={item.id}><td className={styles.name}>{item.name}</td><td>{kindLabels[item.kind]}</td><td className={styles.number}>{"currentBalanceKrw" in item ? `${krw.format(item.currentBalanceKrw)}원` : item.sortOrder}</td><td><span className={`${styles.badge} ${item.archivedAt ? styles.archived : ""}`}>{item.archivedAt ? "보관됨" : "사용 중"}</span></td><td><div className={styles.rowActions}>{"currentBalanceKrw" in item && <button className={styles.button} disabled={query.isFetching} onClick={() => { setMessage(""); setBaselineAccount(item); }}>시작 잔액·장부상 잔액</button>}<button className={styles.button} disabled={Boolean(item.archivedAt) || query.isFetching} onClick={() => setSelected({ item })}>수정</button><button className={styles.button} disabled={Boolean(item.archivedAt) || query.isFetching} onClick={() => setSelected({ item, archive: true })}>보관</button></div></td></tr>)}</tbody></table></div>}
       </>}
     </section>
-    {account && <p className={styles.hint}>장부 잔액은 기록된 거래를 기준으로 계산돼요. 은행의 실제 잔액과는 다를 수 있어요.</p>}
+    {account && <p className={styles.hint}>기록 순변동은 기존 거래 합계이며 새 시작 잔액 설정을 포함하지 않아요. 계좌별 ‘시작 잔액·장부상 잔액’에서 기준값을 반영한 값을 확인하세요. 은행의 실제 잔액과는 다를 수 있어요.</p>}
+    {baselineAccount && <OpeningBalanceDialog account={baselineAccount} onClose={() => { setBaselineAccount(null); void client.invalidateQueries({ queryKey: coreKeys(userId) }); }} onSaved={() => { setBaselineAccount(null); setMessage("시작 잔액을 저장했어요. 기존 입출금 거래는 변경하지 않았어요."); void client.invalidateQueries({ queryKey: coreKeys(userId) }); }} />}
     {selected && <ResourceDialog resource={resource} {...selected} onClose={() => setSelected(null)} onSaved={saved} />}
   </>;
 }

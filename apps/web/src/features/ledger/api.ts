@@ -2,6 +2,17 @@ import {
   AccountSchema, ArchiveAccountInputSchema, CreateAccountInputSchema, UpdateAccountInputSchema,
   CategorySchema, ArchiveCategoryInputSchema, CreateCategoryInputSchema, UpdateCategoryInputSchema,
   ProfileSchema, UpdateProfileInputSchema, LedgerIdSchema, buildApiError,
+  ClassificationRuleListSchema, ClassificationRuleSaveSchema, ClassificationRuleSchema,
+  ClassificationPreviewInputSchema, ClassificationPreviewSchema,
+  SourceMappingListSchema, SourceMappingSaveSchema, SourceMappingSchema,
+  NotificationReviewQuerySchema, NotificationReviewListSchema, ResolveNotificationReviewSchema, NotificationReviewResultSchema,
+  type ClassificationRuleSave, type SourceMappingSave, type NotificationReviewQuery, type ResolveNotificationReview,
+  OpeningBaselineSchema, OpeningBaselineSaveSchema, LedgerSummaryQuerySchema, LedgerSummarySchema,
+  type OpeningBaselineSave, type LedgerSummaryQuery,
+  TrashListQuerySchema, type TrashListQuery, PreviewTransactionTrashInputSchema, TransactionTrashPreviewSchema,
+  DeleteTransactionBundleInputSchema, RestoreTransactionBundleInputSchema,
+  TransactionTrashBatchSchema, TransactionTrashListSchema,
+  type DeleteTransactionBundleInput, type RestoreTransactionBundleInput,
 } from "@account-book/contracts";
 import type { KyInstance } from "ky";
 import { z } from "zod";
@@ -56,6 +67,65 @@ export function createLedgerApi(http: KyInstance = apiClient, expectedUserId?: s
     },
     accounts: resource("accounts", AccountSchema, CreateAccountInputSchema, UpdateAccountInputSchema),
     categories: resource("categories", CategorySchema, CreateCategoryInputSchema, UpdateCategoryInputSchema),
+    classificationRules: {
+      list: (signal?: AbortSignal) => read("classification-rules", ClassificationRuleListSchema, signal),
+      save: async (input: ClassificationRuleSave) => write("classification-rules", "PATCH", ClassificationRuleSaveSchema.parse(input), ClassificationRuleSchema),
+      preview: async (rule: ClassificationRuleSave, transactionId: string) => write("classification-rules/preview", "POST", ClassificationPreviewInputSchema.parse({ rule, transactionId }), ClassificationPreviewSchema),
+    },
+    sourceMappings: {
+      list: (signal?: AbortSignal) => read("source-mappings", SourceMappingListSchema, signal),
+      save: async (input: SourceMappingSave) => write("source-mappings", "PATCH", SourceMappingSaveSchema.parse(input), SourceMappingSchema),
+    },
+    openingBalance: {
+      get: (accountId: string, signal?: AbortSignal) => read(`accounts/${LedgerIdSchema.parse(accountId)}/opening-balance`, OpeningBaselineSchema, signal),
+      save: async (accountId: string, input: OpeningBaselineSave) => write(`accounts/${LedgerIdSchema.parse(accountId)}/opening-balance`, "PATCH", OpeningBaselineSaveSchema.parse(input), OpeningBaselineSchema),
+    },
+    summary: {
+      get: (query: LedgerSummaryQuery, signal?: AbortSignal) => {
+        const value = LedgerSummaryQuerySchema.parse(query);
+        const search = new URLSearchParams(Object.entries(value).filter(([, v]) => v !== undefined).map(([key, v]) => [key, String(v)]));
+        return read(`ledger-summary?${search}`, LedgerSummarySchema, signal);
+      },
+    },
+    trash: {
+      list: (query: TrashListQuery = {}, signal?: AbortSignal) => {
+        const value = TrashListQuerySchema.parse(query);
+        const search = new URLSearchParams(Object.entries(value).filter(([, v]) => v !== undefined).map(([key, v]) => [key, String(v)]));
+        return read(`transaction-trash?${search}`, TransactionTrashListSchema, signal);
+      },
+      get: async (id: string, signal?: AbortSignal) => {
+        const target = LedgerIdSchema.parse(id);
+        const result = await read(`transaction-trash/${target}`, TransactionTrashBatchSchema, signal);
+        if (result.id !== target) throw new ApiClientError(buildApiError({ code: "LEDGER_SERVICE_UNAVAILABLE", retryable: false }));
+        return result;
+      },
+      preview: async (transactionId: string) => {
+        const input = PreviewTransactionTrashInputSchema.parse({ transactionId });
+        const result = await write("transaction-trash/preview", "POST", input, TransactionTrashPreviewSchema);
+        if (result.transactionId !== input.transactionId) throw new ApiClientError(buildApiError({ code: "LEDGER_SERVICE_UNAVAILABLE", retryable: false }));
+        return result;
+      },
+      remove: async (input: DeleteTransactionBundleInput) => write("transaction-trash", "POST", DeleteTransactionBundleInputSchema.parse(input), TransactionTrashBatchSchema),
+      restore: async (id: string, input: RestoreTransactionBundleInput) => {
+        const target = LedgerIdSchema.parse(id);
+        const result = await write(`transaction-trash/${target}/restore`, "POST", RestoreTransactionBundleInputSchema.parse(input), TransactionTrashBatchSchema);
+        if (result.id !== target) throw new ApiClientError(buildApiError({ code: "LEDGER_SERVICE_UNAVAILABLE", retryable: false }));
+        return result;
+      },
+    },
+    notificationReviews: {
+      list: (query: NotificationReviewQuery = {}, signal?: AbortSignal) => {
+        const value = NotificationReviewQuerySchema.parse(query);
+        const search = new URLSearchParams(Object.entries(value).filter(([, v]) => v !== undefined).map(([key, v]) => [key, String(v)]));
+        return read(`notification-reviews?${search}`, NotificationReviewListSchema, signal);
+      },
+      // PC는 기존 원장 연결만 제공한다. 별개 확정/연결 해제는 새 거래를 만들므로 허용하지 않는다.
+      link: async (id: string, input: Extract<ResolveNotificationReview, { action: "same" }>) => {
+        const value = ResolveNotificationReviewSchema.parse(input);
+        if (value.action !== "same") throw new Error("PC_EXISTING_TRANSACTION_ONLY");
+        return write(`notification-reviews/${LedgerIdSchema.parse(id)}`, "PATCH", value, NotificationReviewResultSchema);
+      },
+    },
   };
 }
 

@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { TransactionPage } from "./transaction-page.js";
 vi.mock("../session.js", () => ({
   useLedgerUser: () => "11111111-1111-4111-8111-111111111111",
-  useLedgerApi: () => ({ accounts: { list: async () => ({ items: [] }) }, categories: { list: async () => ({ items: [] }) } }),
+  useLedgerApi: () => ({ accounts: { list: async () => ({ items: [] }) }, categories: { list: async () => ({ items: [] }) }, profile: { get: async () => ({ ledgerTimeZone: "Asia/Seoul" }) } }),
 }));
 vi.mock("./api.js", () => ({ createTransactionsApi: () => ({ list: async () => ({ items: [], nextCursor: null }), create: vi.fn(), update: vi.fn(), remove: vi.fn() }) }));
 afterEach(cleanup);

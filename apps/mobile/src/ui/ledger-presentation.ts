@@ -1,6 +1,22 @@
 import type { Transaction } from "@account-book/contracts";
 
-/** @param row 서버 거래. 검증된 safe integer를 BigInt로 표시해 소수점 변환을 하지 않는다. */
+/** 서버에서 불러온 행만 판단한다. 한 거래에 확인 사유가 여러 개여도 한 건이다. */
+function reviewReasons(row: Transaction) {
+  const cash = row.kind === "income" || row.kind === "expense";
+  const reasons: string[] = [];
+  if (row.time?.source === "device_received") reasons.push("시각 확인 필요");
+  if (row.accountId === null) reasons.push(row.accountResolution === "ambiguous"
+    ? "계좌 연결 충돌 — 확인 필요" : row.accountResolution === "archived"
+    ? "보관된 계좌 연결 — 확인 필요" : "계좌 미지정");
+  if (cash && row.categoryId === null) reasons.push("미분류");
+  if (cash && !row.counterpartyName) reasons.push("거래 상대 미확인");
+  return reasons;
+}
+export function visibleReviewCount(rows: readonly Transaction[]) {
+  return new Set(rows.filter(row => !row.deletedAt && reviewReasons(row).length > 0).map(row => row.id)).size;
+}
+
+/** @param row 서버 거래. 원화 정수를 문자열로 묶어 런타임의 BigInt 로케일 지원에 의존하지 않는다. */
 export function transactionLabel(row: Transaction) {
   const income =
     row.kind === "income" ||
@@ -19,17 +35,24 @@ export function transactionLabel(row: Transaction) {
   return {
     title: row.counterpartyName ?? "거래 상대 미확인",
     amount: `${income ? "+" : "−"}${groupedAmount}원`,
-    detail: `${row.occurredOn} · ${kind}`,
-    unassigned: [
-      row.accountId === null ? "계좌 미지정" : null,
-      (row.kind === "income" || row.kind === "expense") &&
-      row.categoryId === null
-        ? "미분류"
-        : null,
-    ]
+    detail: [row.occurredOn, displayClock(row), kind]
       .filter(Boolean)
       .join(" · "),
+    unassigned: reviewReasons(row).join(" · "),
   };
+}
+/** @param row 저장 당시의 장부 시간대로만 표시한다. 기기 현재 시간대와 초를 추측하지 않는다. */
+function displayClock(row: Transaction): string | null {
+  if (!row.time?.occurredAt || !row.time.ledgerTimeZone) return null;
+  const clock = new Intl.DateTimeFormat("ko-KR", {
+    timeZone: row.time.ledgerTimeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(new Date(row.time.occurredAt));
+  return row.time.source === "device_received"
+    ? "수신 시각 " + clock + " (확인 필요)"
+    : clock;
 }
 /** @param previous 표시 중인 페이지. @param next 다음 페이지. 중첩 ID는 최초 행을 유지한다. */
 export function mergePage(

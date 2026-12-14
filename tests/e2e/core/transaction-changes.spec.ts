@@ -90,10 +90,7 @@ test("PC assigns, clears and reloads an unassigned transaction without dropping 
   await page.screenshot({ path: "output/playwright/unassigned-transaction-desktop.png", fullPage: true });
   await row.getByRole("button", { name: "수정", exact: true }).click();
   await page.getByLabel("거래 상대명 (선택)").fill("경쟁 입력");
-  expect(await page.evaluate(async id => {
-    const { csrfToken } = await (await fetch("/api/auth/csrf")).json();
-    return (await fetch(`/api/transactions/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken }, body: JSON.stringify({ counterpartyName: "다른 기기 상대", expectedVersion: 3 }) })).status;
-  }, id)).toBe(200);
+  expect((await native.patch(`transactions/${id}`, { counterpartyName: "다른 기기 상대", expectedVersion: 3 })).status()).toBe(200);
   await page.getByRole("button", { name: "저장하기" }).click();
   await expect(page.getByRole("dialog").getByRole("alert")).toContainText("다른 화면");
   await expect(page.getByLabel("거래 상대명 (선택)")).toHaveValue("경쟁 입력");
@@ -114,6 +111,7 @@ test("PC assigns, clears and reloads an unassigned transaction without dropping 
 
 test("PC edits, detects concurrent changes, confirms soft delete and recalculates balances", async ({ page, request }) => {
   const name = "수정 삭제 PC 검증", { id } = await setup(page, name, request);
+  const native = await nativeLedger(request);
   const row = page.getByRole("row").filter({ hasText: name });
   await row.getByRole("button", { name: "수정", exact: true }).click();
   await expect(page.getByLabel("거래 종류", { exact: true })).toBeFocused();
@@ -123,13 +121,11 @@ test("PC edits, detects concurrent changes, confirms soft delete and recalculate
   await page.screenshot({ path: "output/playwright/transaction-edit-desktop.png", fullPage: true });
   await page.getByRole("button", { name: "저장하기" }).click();
   await expect(row).toContainText("500원");
+  // PC가 먼저 저장한 뒤 Android의 오래된 초안도 같은 버전 계약으로 거부된다.
+  expect((await native.patch(`transactions/${id}`, { memo: "오래된 Android 초안", expectedVersion: 1 })).status()).toBe(409);
   await row.getByRole("button", { name: "수정", exact: true }).click();
   await page.getByLabel("메모 (선택)").fill("오래된 폼 내용");
-  const status = await page.evaluate(async id => {
-    const { csrfToken } = await (await fetch("/api/auth/csrf")).json();
-    return (await fetch(`/api/transactions/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken }, body: JSON.stringify({ memo: "다른 기기 변경", expectedVersion: 2 }) })).status;
-  }, id);
-  expect(status).toBe(200);
+  expect((await native.patch(`transactions/${id}`, { memo: "다른 기기 변경", expectedVersion: 2 })).status()).toBe(200);
   await page.getByRole("button", { name: "저장하기" }).click();
   await expect(page.getByRole("dialog").getByRole("alert")).toContainText("다른 화면");
   await expect(page.getByLabel("메모 (선택)")).toHaveValue("오래된 폼 내용");
@@ -147,6 +143,7 @@ test("PC edits, detects concurrent changes, confirms soft delete and recalculate
   await row.getByRole("button", { name: "삭제", exact: true }).click();
   expect((await new AxeBuilder({ page }).analyze()).violations.map(v => v.id)).toEqual([]);
   await page.screenshot({ path: "output/playwright/transaction-delete-desktop.png", fullPage: true });
+  await page.getByLabel("위의 전체 삭제 범위를 확인했어요").check();
   await page.getByRole("button", { name: "삭제하기" }).click();
   await expect(row).toHaveCount(0);
   await page.reload(); await expect(row).toHaveCount(0);
@@ -168,6 +165,14 @@ test("a committed edit or delete with lost response is not resubmitted and refre
     expect(response.status()).toBe(200);
     await route.abort("failed");
   });
+  await page.route("**/api/transaction-trash", async route => {
+    methods.push(route.request().method());
+    const headers = await route.request().allHeaders();
+    expect(new URL(route.request().url()).origin).toBe(new URL(page.url()).origin);
+    const response = await route.fetch({ headers: { ...headers, "sec-fetch-site": "same-origin" } });
+    expect(response.status()).toBe(201);
+    await route.abort("failed");
+  });
   await row.getByRole("button", { name: "수정", exact: true }).click();
   await page.getByLabel("금액 (원)").fill("900");
   await page.getByRole("button", { name: "저장하기" }).click();
@@ -176,18 +181,20 @@ test("a committed edit or delete with lost response is not resubmitted and refre
   await page.getByRole("button", { name: "닫고 목록 확인" }).click();
   await expect(row).toContainText("900원");
   await row.getByRole("button", { name: "삭제", exact: true }).click();
+  await page.getByLabel("위의 전체 삭제 범위를 확인했어요").check();
   await page.getByRole("button", { name: "삭제하기" }).click();
   await expect(page.getByRole("button", { name: "삭제하기" })).toBeDisabled();
   await expect(page.getByRole("dialog").getByRole("alert")).toContainText("변경 결과를 확인하지 못했어요");
   await page.getByRole("button", { name: "닫고 목록 확인" }).click();
-  await expect(row).toHaveCount(0); expect(methods).toEqual(["PATCH", "DELETE"]);
+  await expect(row).toHaveCount(0); expect(methods).toEqual(["PATCH", "POST"]);
 });
 
 for (const method of ["PATCH", "DELETE"] as const) {
-  test(`a ${method} session expiry hides the transaction and draft`, async ({ page, request }) => {
+  test(`a ${method === "PATCH" ? "PATCH" : "bundle deletion"} session expiry hides the transaction and draft`, async ({ page, request }) => {
     const name = `세션 만료 ${method}`, { id } = await setup(page, name, request);
-    await page.route(`**/api/transactions/${id}`, route => route.fulfill({ status: 401, json: buildApiError({ code: "AUTH_SESSION_EXPIRED", retryable: false }) }));
+    await page.route(method === "PATCH" ? `**/api/transactions/${id}` : "**/api/transaction-trash", route => route.fulfill({ status: 401, json: buildApiError({ code: "AUTH_SESSION_EXPIRED", retryable: false }) }));
     await page.getByRole("row").filter({ hasText: name }).getByRole("button", { name: method === "PATCH" ? "수정" : "삭제", exact: true }).click();
+    if (method === "DELETE") await page.getByLabel("위의 전체 삭제 범위를 확인했어요").check();
     await page.getByRole("button", { name: method === "PATCH" ? "저장하기" : "삭제하기", exact: true }).click();
     await expect(page.getByRole("heading", { name: "세션을 다시 확인해 주세요" })).toBeVisible();
     await expect(page.getByRole("dialog")).toHaveCount(0); await expect(page.getByText(name)).toHaveCount(0);

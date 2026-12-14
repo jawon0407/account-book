@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { transactionLabel, mergePage } from "./ledger-presentation";
+import { transactionLabel, mergePage, visibleReviewCount } from "./ledger-presentation";
 import type { Transaction } from "@account-book/contracts";
 
 const row = {
@@ -17,6 +17,12 @@ const row = {
   createdAt: "2026-10-16T00:00:00.000Z",
   updatedAt: "2026-10-16T00:00:00.000Z",
 } satisfies Transaction;
+it("counts distinct visible transactions, not reasons, and drops resolved or deleted rows", () => {
+  const resolved = { ...row, accountId: row.id, categoryId: row.id };
+  expect(visibleReviewCount([row, row, {...row, id:"other", deletedAt:row.updatedAt}])).toBe(1);
+  expect(visibleReviewCount([resolved])).toBe(0);
+  expect(visibleReviewCount([{...resolved, counterpartyName:null}])).toBe(1);
+});
 it("shows counterpart rather than invented category and marks unassigned", () => {
   expect(transactionLabel(row)).toEqual({
     title: "한일마트",
@@ -33,6 +39,13 @@ it("does not confuse missing counterparty with empty transaction", () => {
     amount: "+20,000원",
     detail: "2026-10-16 · 수입",
   });
+});
+it("marks a receipt-time estimate until the same transaction is user-confirmed", () => {
+  const time = { occurredOn: row.occurredOn, occurredAt: "2026-10-16T06:53:00.000Z", precision: "minute" as const,
+    source: "device_received" as const, sourceTimeZone: null, ledgerTimeZone: "Asia/Seoul" };
+  expect(transactionLabel({ ...row, time }).unassigned).toContain("시각 확인 필요");
+  expect(transactionLabel({ ...row, time }).detail).toContain("15:53");
+  expect(transactionLabel({ ...row, time: { ...time, source: "user" } }).unassigned).not.toContain("시각 확인 필요");
 });
 it("formats maximum safe contract amount without floating point precision loss", () => {
   expect(transactionLabel({ ...row, amountKrw: 9007199254740991 }).amount).toBe(

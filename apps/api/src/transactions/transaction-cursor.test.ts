@@ -3,6 +3,18 @@ import { encodeCursor, decodeCursor } from "./transaction-cursor.js";
 import { parseTransactionQuery } from "./transaction-query.js";
 const user = "11111111-1111-4111-8111-111111111111", id = "22222222-2222-4222-8222-222222222222";
 describe("transaction query and bound cursor", () => {
+  it("binds each review filter and rejects unknown or repeated review modes", () => {
+    for (const review of ["unassigned_account", "uncategorized", "time_review"] as const) {
+      expect(parseTransactionQuery({ review })).toEqual({ review });
+      const cursor = encodeCursor(user, { review }, { occurredOn: "2026-11-04", id });
+      expect(decodeCursor(user, { review, cursor })?.id).toBe(id);
+      expect(() => decodeCursor(user, { cursor })).toThrow();
+      const other = review === "uncategorized" ? "time_review" : "uncategorized";
+      expect(() => decodeCursor(user, { review: other, cursor })).toThrow();
+    }
+    expect(() => parseTransactionQuery({ review: ["uncategorized", "time_review"] })).toThrow();
+    expect(() => parseTransactionQuery({ review: "all" })).toThrow();
+  });
   it("round trips the date/id boundary and normalized filter set", () => {
     const token = encodeCursor(user, { type: "expense", limit: 1 }, { occurredOn: "2026-10-01", id });
     expect(decodeCursor(user, { type: "expense", limit: 100, cursor: token })).toEqual({ date: "2026-10-01", at: null, id });

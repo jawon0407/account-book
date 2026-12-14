@@ -1,5 +1,6 @@
 import { useState, useSyncExternalStore } from "react";
-import { Alert, Text, View } from "react-native";
+import { Alert, View } from "react-native";
+import { Text } from "./app-typography";
 import type { ManualWorkspace } from "../ledger/manual-workspace";
 import { ClientError } from "../api/client-error";
 import { Action, FormPage } from "./form-controls";

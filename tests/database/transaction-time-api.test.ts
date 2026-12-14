@@ -34,10 +34,10 @@ it("requires a residence setting only for timed creation and preserves unknown t
 });
 it("stores the owner's occurrence-time zone, replays first snapshot across moves and rejects changed intent", async () => {
   const user = await seedUser(db.admin), other = await seedUser(db.admin), value = entry();
-  await db.profiles.update(user, { expectedVersion: 1, ledgerTimeZone: "Asia/Seoul" });
+  await db.profiles.update(user, { expectedVersion: 1, residenceCountry: "KR", ledgerTimeZone: "Asia/Seoul" });
   const [a,b] = await Promise.all([db.transactions.create(user, value), db.transactions.create(user, value)]);
   expect(b).toEqual(a); expect(a.time).toMatchObject({ ...time, source: "user", ledgerTimeZone: "Asia/Seoul" });
-  await db.profiles.update(user, { expectedVersion: 2, ledgerTimeZone: "America/Los_Angeles" });
+  await db.profiles.update(user, { expectedVersion: 2, residenceCountry: "US", ledgerTimeZone: "America/Los_Angeles" });
   expect(await db.transactions.create(user, value)).toEqual(a);
   await expect(db.transactions.create(user, { ...value, time: { ...time, occurredAt: "2026-09-28T06:54:00.000Z" } })).rejects.toMatchObject({ code: "LEDGER_IDEMPOTENCY_CONFLICT" });
   expect((await db.transactions.list(other, {})).items).toEqual([]);
@@ -45,8 +45,8 @@ it("stores the owner's occurrence-time zone, replays first snapshot across moves
 });
 it("accepts the mobile historical residence correction without changing the known instant", async () => {
   const user = await seedUser(db.admin);
-  await db.profiles.update(user, { expectedVersion: 1, ledgerTimeZone: "Asia/Seoul" });
-  await db.profiles.update(user, { expectedVersion: 2, ledgerTimeZone: "America/Los_Angeles" });
+  await db.profiles.update(user, { expectedVersion: 1, residenceCountry: "KR", ledgerTimeZone: "Asia/Seoul" });
+  await db.profiles.update(user, { expectedVersion: 2, residenceCountry: "US", ledgerTimeZone: "America/Los_Angeles" });
   // 모바일 정규화 시험이 같은 fixture와 전체 payload 일치를 확인한다. 네이티브 화면 실행 증거는 아니다.
   const wire = CreateTransactionInputSchema.parse({ ...JSON.parse(readFileSync(new URL("../fixtures/mobile-historical-transaction.json", import.meta.url), "utf8")), idempotencyKey: randomUUID() });
   await expect(db.transactions.create(user, { ...wire, occurredOn: "2026-09-30" })).rejects.toMatchObject({ code: "LEDGER_TIME_REVIEW_REQUIRED" });
@@ -70,7 +70,7 @@ it("requires confirmation when precision crosses a change, but allows the exact 
   expect(row.time?.ledgerTimeZone).toBe("America/Los_Angeles");
 });
 it("preserves time on unrelated edits and requires explicit clearing before date-only correction", async () => {
-  const user = await seedUser(db.admin); await db.profiles.update(user, { expectedVersion: 1, ledgerTimeZone: "Asia/Seoul" });
+  const user = await seedUser(db.admin); await db.profiles.update(user, { expectedVersion: 1, residenceCountry: "KR", ledgerTimeZone: "Asia/Seoul" });
   const original = await db.transactions.create(user, entry());
   const edited = await db.transactions.update(user, original.id, { expectedVersion: 1, memo: "새 메모", occurredOn: original.occurredOn });
   expect(edited.time).toEqual(original.time);
@@ -81,7 +81,7 @@ it("preserves time on unrelated edits and requires explicit clearing before date
 });
 it("pages timed and date-only rows without repeats or omissions, binding the cursor to its owner", async () => {
   const user = await seedUser(db.admin), other = await seedUser(db.admin);
-  await db.profiles.update(user, { expectedVersion: 1, ledgerTimeZone: "UTC" });
+  await db.profiles.update(user, { expectedVersion: 1, residenceCountry: "GH", ledgerTimeZone: "Africa/Accra" });
   const values = ["2026-09-28T18:00:00.000Z", "2026-09-28T10:00:00.000Z", "2026-09-28T10:00:00.000Z", null, null];
   const rows = [];
   for (const at of values) rows.push(await db.transactions.create(user, { type: "expense", amountKrw: 10, occurredOn: "2026-09-28", idempotencyKey: randomUUID(), ...(at ? { time: { ...time, occurredAt: at } } : {}) }));

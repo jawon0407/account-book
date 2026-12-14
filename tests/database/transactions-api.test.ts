@@ -83,6 +83,35 @@ describe("transaction repository with real RLS", () => {
     const result = await repository.list(a.user, {});
     expect(result.items).toHaveLength(50); expect(result.nextCursor).not.toBeNull();
   });
+  it("combines multiple accounts OR, parent categories OR and date ranges AND",async()=>{
+    const a=await setup(),b=await setup();
+    const second=await seedAccount(fixture.admin,a.user);
+    const child=(await fixture.admin.query("insert into finance.transaction_categories(user_id,kind,name,parent_id) values($1,'expense','소분류',$2) returning id",[a.user,a.categoryId])).rows[0].id;
+    const one=await repository.create(a.user,{type:"expense",amountKrw:10,occurredOn:"2026-09-16",accountId:a.accountId,categoryId:child,idempotencyKey:randomUUID()});
+    const two=await repository.create(a.user,{type:"expense",amountKrw:20,occurredOn:"2026-09-27",accountId:second,categoryId:a.categoryId,idempotencyKey:randomUUID()});
+    await seed(a); await seed(b);
+    const filters={accountIds:[second,a.accountId],categoryIds:[a.categoryId],from:"2026-09-16",to:"2026-09-27",limit:1};
+    const first=await repository.list(a.user,filters),next=await repository.list(a.user,{...filters,accountIds:[a.accountId,second],cursor:first.nextCursor!});
+    expect([...first.items,...next.items].map(row=>row.id)).toEqual([two.id,one.id]);
+    await expect(repository.list(a.user,{...filters,accountIds:[a.accountId],cursor:first.nextCursor!})).rejects.toMatchObject({status:400});
+    expect((await repository.list(b.user,filters)).items).toHaveLength(0);
+  });
+  it("filters unassigned/uncategorized/time-review before pagination and retains owner/delete boundaries", async () => {
+    const a=await setup(), b=await setup();
+    await fixture.admin.query("insert into finance.transaction_history(user_id,account_id,category_id,kind,amount_krw,occurred_on) select $1,$2,$3,'expense',n,'2026-11-04' from generate_series(1,55) n",[a.user,a.accountId,a.categoryId]);
+    const pending=[];
+    for(let i=0;i<3;i++) pending.push(await repository.create(a.user,{type:"expense",amountKrw:12,occurredOn:"2026-10-01",idempotencyKey:randomUUID()}));
+    await repository.create(b.user,{type:"expense",amountKrw:12,occurredOn:"2026-10-01",idempotencyKey:randomUUID()});
+    await repository.remove(a.user,pending[2]!.id,{expectedVersion:1});
+    const first=await repository.list(a.user,{review:"unassigned_account",limit:1});
+    const next=await repository.list(a.user,{review:"unassigned_account",limit:1,cursor:first.nextCursor!});
+    expect(new Set([...first.items,...next.items].map(row=>row.id))).toEqual(new Set(pending.slice(0,2).map(row=>row.id)));
+    expect(next.nextCursor).toBeNull();
+    expect((await repository.list(a.user,{review:"uncategorized"})).items).toHaveLength(2);
+    expect((await repository.list(a.user,{review:"time_review",limit:100})).items).toHaveLength(57);
+    expect((await repository.list(a.user,{review:"uncategorized",accountId:a.accountId})).items).toHaveLength(0);
+    await expect(repository.list(a.user,{review:"uncategorized",cursor:first.nextCursor!})).rejects.toMatchObject({status:400});
+  });
   it("creates once under concurrent retries, snapshots first result and rejects changed meaning", async () => {
     const a = await setup(), key = randomUUID();
     const value = { accountId: a.accountId, categoryId: a.categoryId, type: "expense" as const, amountKrw: 1200, occurredOn: "2026-10-01", memo: " 메모 ", idempotencyKey: key };

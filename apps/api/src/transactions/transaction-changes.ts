@@ -3,6 +3,8 @@ import type { DbClient } from "../core/user-database.js";
 import { CoreError } from "../core/core-error.js";
 import { transaction } from "./transaction-mapping.js";
 import { changedTime } from "./transaction-time.js";
+import { assertUnlinked } from "../ledger-relations/relation-input.js";
+import { deleteBundle } from "../ledger-relations/trash-commands.js";
 
 /** @param client 본인 RLS transaction. @param userId 인증 소유자. @param id 거래 UUID. @param version 화면이 읽은 버전. 한 행을 잠가 경쟁 수정·삭제를 직렬화한다. */
 async function locked(client: DbClient, userId: string, id: string, version: number) {
@@ -17,6 +19,8 @@ async function locked(client: DbClient, userId: string, id: string, version: num
 /** @param client 사용자 transaction. @param userId 소유자. @param id 대상. @param value 검증한 변경값. 생략은 유지, 명시 null은 관계·상대명·메모를 비운다. */
 export async function updateTransaction(client: DbClient, userId: string, id: string, value: UpdateTransactionInput) {
   const row = await locked(client, userId, id, value.expectedVersion);
+  if ((value.accountId !== undefined && value.accountId !== row.accountId) || (value.amountKrw !== undefined && value.amountKrw !== row.amountKrw) || (value.type !== undefined && value.type !== row.kind))
+    await assertUnlinked(client, userId, [id]);
   const time = await changedTime(client, userId, row, value);
   const accountId = value.accountId === undefined ? row.accountId : value.accountId;
   const categoryId = value.categoryId === undefined ? row.categoryId : value.categoryId, kind = value.type ?? row.kind;
@@ -42,7 +46,8 @@ export async function updateTransaction(client: DbClient, userId: string, id: st
 /** @param client 사용자 transaction. @param userId 소유자. @param id 대상. @param version 기대 버전. 물리 삭제 없이 목록·잔액에서 제외하고 최소 tombstone만 반환한다. */
 export async function deleteTransaction(client: DbClient, userId: string, id: string, version: number) {
   await locked(client, userId, id, version);
-  const result = await client.query("update finance.transaction_history set deleted_at=clock_timestamp() where user_id=$1 and id=$2 returning *,occurred_on::text as occurred_on", [userId, id]);
-  const row = transaction(result.rows[0]);
+  await assertUnlinked(client, userId, [id]);
+  const batch = await deleteBundle(client, userId, { transactionId: id, transactions: [{ id, expectedVersion: version }], relation: null });
+  const row = batch.transactions[0]!;
   return TransactionTombstoneSchema.parse({ id: row.id, version: row.version, deletedAt: row.deletedAt });
 }

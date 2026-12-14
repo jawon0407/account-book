@@ -59,11 +59,13 @@ it("keeps existing archived choices visible and validates amount before transpor
 it("requires explicit delete confirmation and blocks duplicate clicks and ambiguous retry", async () => {
   let fail!: (reason: Error) => void;
   const remove = vi.fn(() => new Promise<void>((_resolve, reject) => { fail = reject; })), saved = vi.fn();
-  render(<TransactionDeleteForm row={row} accountName="통장" onDelete={remove} onDeleted={saved} onClose={noop} />);
+  const preview = { transactionId: id, transactions: [{ id, expectedVersion: 3 }], relation: null };
+  render(<TransactionDeleteForm row={row} snapshots={[row]} accounts={accounts} onPreview={async () => preview} onReadPage={async () => ({ items: [], nextCursor: null })} onDelete={remove} onDeleted={saved} onClose={noop} />);
   expect(remove).not.toHaveBeenCalled(); expect(screen.getByText(/목록과 잔액에서 제외/)).toBeDefined();
+  fireEvent.click(await screen.findByLabelText("위의 전체 삭제 범위를 확인했어요"));
   fireEvent.click(screen.getByRole("button", { name: "삭제하기" }));
   fireEvent.click(screen.getByRole("button", { name: "삭제 중…" }));
-  expect(remove).toHaveBeenCalledOnce(); expect(remove).toHaveBeenCalledWith({ expectedVersion: 3 });
+  expect(remove).toHaveBeenCalledOnce(); expect(remove).toHaveBeenCalledWith(preview);
   fail(new Error("private failure"));
   await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
   expect(screen.getByRole("alert").textContent).not.toContain("private failure");
