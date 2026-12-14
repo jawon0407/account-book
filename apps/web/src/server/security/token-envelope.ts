@@ -3,12 +3,12 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/u;
 const KEY_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
-const TOKEN_KINDS = new Set(["access", "refresh", "pkce", "recovery"]);
+const TOKEN_KINDS = new Set(["access", "refresh", "pkce", "recovery", "registration-name"]);
 const ENVELOPE_FIELDS = ["version", "keyId", "iv", "ciphertext", "tag"];
 
 export type TokenContext = Readonly<{
   recordId: string;
-  tokenKind: "access" | "refresh" | "pkce" | "recovery";
+  tokenKind: "access" | "refresh" | "pkce" | "recovery" | "registration-name";
 }>;
 
 export type TokenEnvelope = Readonly<{

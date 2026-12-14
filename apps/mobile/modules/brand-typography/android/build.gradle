@@ -1,0 +1,26 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.accountbook.typography'
+version = '0.1.0'
+
+def koreanFontRes = layout.buildDirectory.dir('generated/account-book-fonts/res')
+def prepareKoreanFont = tasks.register('prepareAccountBookKoreanFont', Exec) {
+  // Recheck generated/cached bytes each time; do not trust Gradle's output cache.
+  commandLine 'node', new File(projectDir.parentFile, 'prepare-noto-sans-kr.cjs').absolutePath
+  if (gradle.startParameter.offline) args '--offline'
+  args koreanFontRes.get().file('font/noto_sans_kr_variable.ttf').asFile.absolutePath
+}
+
+android {
+  namespace 'com.accountbook.typography'
+  defaultConfig {
+    versionCode 1
+    versionName project.version.toString()
+  }
+  sourceSets.main.res.srcDir(koreanFontRes)
+}
+tasks.named('preBuild') { dependsOn(prepareKoreanFont) }
+dependencies { implementation 'com.facebook.react:react-android' }

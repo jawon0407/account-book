@@ -18,6 +18,11 @@ import {
 vi.mock("server-only", () => ({}));
 
 describe("SupabaseAuthAdapter explicit server PKCE boundary", () => {
+  it("supplies only an opaque registration ticket as provider metadata", async () => {
+    const setup = adapter(), ticket = "77777777-2222-4222-8222-222222222222";
+    await setup.adapter.signUp({email:"synthetic@example.test",password:"synthetic-password"},new URL("https://app.example.test/confirm"),challenge,ticket);
+    expect(JSON.parse(String(request(setup,0).init.body)).data).toEqual({account_book_registration:ticket});
+  });
   it("rejects invalid signup, reset and password-update inputs before transport", async () => {
     const setup = adapter();
     const redirect = new URL("https://app.example.test/confirm");
@@ -43,6 +48,13 @@ describe("SupabaseAuthAdapter explicit server PKCE boundary", () => {
     );
     expect(setup.factory).not.toHaveBeenCalled();
     expect(setup.fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each(["github", "", null, 42])("rejects malformed OAuth exchange provider before transport %#", async (provider) => {
+    const setup = adapter();
+    await expectSafeError(() => setup.adapter.exchangeOAuthCode({ code: "code", codeVerifier: verifier, provider: provider as never }), "AUTH_OAUTH_TRANSACTION_INVALID");
+    expect(setup.fetcher).not.toHaveBeenCalled();
+    expect(setup.factory).not.toHaveBeenCalled();
   });
 
   it("posts signup, token exchange, and recovery requests with exact server-set inputs", async () => {
@@ -107,6 +119,36 @@ describe("SupabaseAuthAdapter explicit server PKCE boundary", () => {
         expect.any(Function),
       ]);
     }
+  });
+
+  it("keeps the PC provider session alive when Android logs out through the real SDK", async () => {
+    // This transport models two active provider sessions; the production SDK must send local scope.
+    const activeSessions = new Set(["pc-session", "android-session"]);
+    const requestedScopes: Array<string | null> = [];
+    const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+      const outgoing = new Request(input, init);
+      const url = new URL(outgoing.url);
+      expect(outgoing.headers.get("authorization")).toBe(`Bearer ${accessToken}`);
+      if (url.pathname === "/auth/v1/user" && outgoing.method === "GET") {
+        return jsonResponse(rawSession.user);
+      }
+      expect(url.pathname).toBe("/auth/v1/logout");
+      expect(outgoing.method).toBe("POST");
+      const scope = url.searchParams.get("scope");
+      requestedScopes.push(scope);
+      if (scope === "local") activeSessions.delete("android-session");
+      else activeSessions.clear();
+      return jsonResponse({});
+    });
+    const subject = new SupabaseAuthAdapter(
+      { url: "https://project.supabase.co", anonKey: "anon-key" }, undefined, fetcher,
+    );
+
+    await subject.signOut(accessToken, "android-refresh-token");
+
+    expect(requestedScopes).toEqual(["local"]);
+    expect(activeSessions).toEqual(new Set(["pc-session"]));
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
   it("rejects unsafe configuration, redirects, challenges, verifiers, and providers before side effects", async () => {

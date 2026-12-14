@@ -8,14 +8,26 @@ import {
 } from "node:crypto";
 import { createDatabaseClient } from "@account-book/database";
 import { EmailAuthService } from "./auth/email-auth-service.js";
+import { AccountAccess } from "./auth/account-access.js";
 import { FakeAuthProvider } from "./auth/fake-auth-provider.js";
 import { OAuthService } from "./auth/oauth-service.js";
+import { enabledOAuthProviders } from "./auth/oauth-configuration.js";
+import type { AuthProvider } from "@account-book/contracts";
 import { PasswordRecoveryService } from "./auth/password-recovery-service.js";
 import { SupabaseAuthAdapter } from "./auth/supabase-auth-adapter.js";
 import { AuthController } from "./http/auth-controller.js";
 import { DelegatedApiClient } from "./http/delegated-api-client.js";
+import { CoreController } from "./core/core-controller.js";
+import { BankController } from "./bank-connections/bank-controller.js";
+import { bankE2eEndpoint } from "./bank-connections/e2e-runtime.js";
 import { PostgresAuthRepository } from "./persistence/postgres-auth-repository.js";
 import { SessionService } from "./session/session-service.js";
+import { NativeAuthController } from "./native-auth/native-controller.js";
+import { NativeRateLimiter } from "./native-auth/native-rate-limiter.js";
+import { NativeEntryController } from "./native-auth/native-entry-controller.js";
+import { NativeEntryService } from "./native-auth/native-entry-service.js";
+import { PostgresNativeFlowRepository } from "./persistence/postgres-native-flow-repository.js";
+import { NativeRegistration } from "./native-auth/native-registration.js";
 import { DelegatedJwtSigner } from "./security/delegated-jwt-signer.js";
 import type { TokenKeyring } from "./security/token-envelope.js";
 
@@ -27,7 +39,7 @@ let sharedDatabaseFingerprint: string | undefined;
 export type AuthAdapterMode = "supabase" | "fake";
 
 /** Canonical application origin and validated adapter choice. */
-export type AuthRuntime = Readonly<{ mode: AuthAdapterMode; origin: URL }>;
+export type AuthRuntime = Readonly<{ mode: AuthAdapterMode; origin: URL; enabledProviders: readonly AuthProvider[] }>;
 
 /**
  * 환경변수·키·연결 문자열을 오류에 담지 않고 설정 실패를 알립니다.
@@ -75,7 +87,7 @@ export function resolveAuthRuntime(environment: Readonly<Record<string, string |
   const modeValue = environment.AUTH_ADAPTER_MODE ?? "supabase";
   if (modeValue !== "supabase" && modeValue !== "fake") return invalidConfiguration();
   if (modeValue === "fake" && (production || !LOOPBACK_HOSTS.has(origin.hostname))) return invalidConfiguration();
-  return { mode: modeValue, origin };
+  return { mode: modeValue, origin, enabledProviders: enabledOAuthProviders(environment) };
 }
 
 /**
@@ -233,6 +245,11 @@ function databaseClient(connectionString: string): ReturnType<typeof createDatab
  */
 export type RequestContainer = Readonly<{
   authController: AuthController;
+  nativeAuthController: NativeAuthController;
+  nativeEntryController: NativeEntryController;
+  coreController: CoreController;
+  nativeCoreController: CoreController;
+  bankController: BankController;
   delegatedApiClient: DelegatedApiClient;
   delegatedJwtSigner: DelegatedJwtSigner;
 }>;
@@ -265,9 +282,12 @@ export function createRequestContainer(environment: Readonly<Record<string, stri
           anonKey: required(environment, "SUPABASE_ANON_KEY"),
         });
     const sessions = new SessionService(repository, tokenKeyring, async (refreshToken) => provider.refresh(refreshToken));
+    const androidSessions = new SessionService(repository, tokenKeyring, refreshToken => provider.refresh(refreshToken), undefined, undefined, "android");
+    const nativeLimiter = new NativeRateLimiter((text, values) => databaseClient(databaseUrl).$client.query(text, values), csrfKey);
     const email = new EmailAuthService(provider, sessions, repository, tokenKeyring);
     const oauth = new OAuthService(repository, provider, sessions, tokenKeyring);
-    const recovery = new PasswordRecoveryService(repository, provider, tokenKeyring);
+    const registration = new NativeRegistration((text, values) => databaseClient(databaseUrl).$client.query(text, values), tokenKeyring);
+    const recovery = new PasswordRecoveryService(repository, provider, tokenKeyring, registration);
     const delegatedJwtSigner = new DelegatedJwtSigner({
       keyId: signingKey.keyId,
       privateKey: signingKey.privateKey,
@@ -275,6 +295,8 @@ export function createRequestContainer(environment: Readonly<Record<string, stri
     });
     const delegatedApiClient = new DelegatedApiClient(apiInternalUrl, delegatedJwtSigner);
     const authController = new AuthController({
+      accountAccess: new AccountAccess((text, values) => databaseClient(databaseUrl).$client.query(text, values), csrfKey),
+      enabledProviders: runtime.enabledProviders,
       configuredOrigin: runtime.origin,
       secureCookies: true,
       csrfKey,
@@ -290,6 +312,31 @@ export function createRequestContainer(environment: Readonly<Record<string, stri
       delegatedJwtSigner,
       delegatedApiClient,
       authController,
+      nativeEntryController: new NativeEntryController(runtime.origin, new NativeEntryService({
+        origin: runtime.origin, keyring: tokenKeyring,
+        flows: new PostgresNativeFlowRepository((text, values) => databaseClient(databaseUrl).$client.query(text, values)),
+        email, oauth, recovery, registration, sessions: androidSessions, provider, enabledProviders: runtime.enabledProviders,
+        now: () => new Date(),
+        // Current shipped identity is development-only. Production app links/signing need a separate reviewed configuration.
+        available: environment.NODE_ENV !== "production",
+      }), nativeLimiter),
+      nativeAuthController: new NativeAuthController({
+        origin: runtime.origin, now: () => new Date(), provider,
+        sessions: androidSessions,
+        limiter: nativeLimiter,
+        reminderProviderPolicy: environment.AUTH_REMINDER_PROVIDER_POLICY,
+        reminderAllowed: async (digest, scope) => {
+          const { rows } = await databaseClient(databaseUrl).$client.query(
+            "select app_private.reminder_allowed($1,$2,$3,$4,$5) as allowed",
+            [Buffer.from(digest), scope.userId, scope.deviceId, scope.collectorVersion, scope.consentVersion]);
+          if (rows.length !== 1 || typeof rows[0]?.allowed !== "boolean") throw new Error("REMINDER_UNAVAILABLE");
+          return rows[0].allowed;
+        },
+      }),
+      // A6 공식 endpoint/공급자 검증 전에는 연결 시작을 활성화하지 않는다.
+      bankController: new BankController({ configuredOrigin: runtime.origin, csrfKey, now: () => new Date(), sessions, delegatedApiClient, authorizationEndpoint: bankE2eEndpoint(environment)?.href ?? null }),
+      coreController: new CoreController({ configuredOrigin: runtime.origin, csrfKey, now: () => new Date(), sessions, delegatedApiClient }),
+      nativeCoreController: new CoreController({ configuredOrigin: runtime.origin, csrfKey, now: () => new Date(), sessions: androidSessions, delegatedApiClient }, { channel: "android", limiter: nativeLimiter }),
     };
   } catch {
     return invalidConfiguration();

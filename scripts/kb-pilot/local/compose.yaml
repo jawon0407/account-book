@@ -1,0 +1,62 @@
+# Disposable authentication rehearsal. No real device, no external services or persistent volumes.
+services:
+  # Only this fixed-destination relay has a host-facing network. Auth and DB
+  # stay in the internal gateway namespace without an external route.
+  ingress:
+    image: &proxy_image haproxy:3.2-alpine@sha256:7816a9801a6846b912bc37e48529808e2fa87c3c47992441940f68e393ebcfeb
+    depends_on: [gateway]
+    networks:
+      host_entry: {gw_priority: 1}
+      trial: {}
+    ports: ["127.0.0.1:45420:8080", "127.0.0.1:45421:8081"]
+    volumes: ["./ingress.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging: {driver: none}
+  gateway:
+    image: *proxy_image
+    networks: [trial]
+    volumes: ["./gateway.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
+    logging: {driver: none}
+  db:
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    network_mode: service:gateway
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1", "-c", "log_statement=none", "-c", "log_min_error_statement=panic", "-c", "log_parameter_max_length_on_error=0"]
+    tmpfs: ["/var/lib/postgresql/data:rw,nosuid,nodev,size=512m"]
+    volumes: ["./auth-role.sql:/docker-entrypoint-initdb.d/10-auth-role.sql:ro"]
+    environment:
+      POSTGRES_DB: ${TRIAL_DB:?}
+      POSTGRES_PASSWORD: ${TRIAL_OWNER_SECRET:?}
+      TRIAL_AUTH_SECRET: ${TRIAL_AUTH_SECRET:?}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    logging: {driver: none}
+  auth:
+    image: supabase/gotrue:v2.198.0@sha256:ba8c0c82c574756c835c696df2a2c698020cc408a42034013d3712e34de7964d
+    network_mode: service:gateway
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      GOTRUE_API_HOST: 127.0.0.1
+      GOTRUE_API_PORT: "9999"
+      API_EXTERNAL_URL: http://127.0.0.1:45420/auth/v1
+      GOTRUE_SITE_URL: https://localhost:3420
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_NAMESPACE: auth
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${TRIAL_AUTH_SECRET:?}@127.0.0.1:5432/${TRIAL_DB:?}?sslmode=disable
+      GOTRUE_JWT_SECRET: ${TRIAL_JWT_SECRET:?}
+      GOTRUE_JWT_EXP: "600"
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_DISABLE_SIGNUP: "true"
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_EXTERNAL_PHONE_ENABLED: "false"
+      GOTRUE_MAILER_AUTOCONFIRM: "false"
+    logging: {driver: none}
+networks:
+  host_entry: {}
+  trial: {internal: true}

@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 
-import { sanitizeDiagnosticPath } from "./diagnostic-path-sanitizer.mjs";
 import { SecurityGateError } from "./errors.mjs";
+import { readGitBlobBatch } from "./git-blob-batch.mjs";
 import { withoutGithubCredentials } from "./merge-evidence.mjs";
 import { ZERO_SHA } from "./push-policy.mjs";
 
@@ -201,27 +201,20 @@ export function readChangedBlobs({ rootDir, ranges }) {
     const commits = listIntroducedCommits(rootDir, base, head);
 
     for (const commit of commits) {
-      for (const { objectId, path } of listTreeBlobs(rootDir, commit)) {
+      const entries = listTreeBlobs(rootDir, commit);
+      const unread = new Map();
+      for (const entry of entries) {
+        if (!contentsByObjectId.has(entry.objectId)) unread.set(entry.objectId, entry);
+      }
+      for (const [objectId, content] of readGitBlobBatch(rootDir, [...unread.values()])) {
+        contentsByObjectId.set(objectId, content);
+      }
+      for (const { objectId, path } of entries) {
         const pathObjectKey = `${objectId}\0${path}`;
         if (emittedPathObjects.has(pathObjectKey)) continue;
 
-        let content = contentsByObjectId.get(objectId);
-        if (content === undefined) {
-          const sizeOutput = runGit(rootDir, ["cat-file", "-s", objectId], "utf8");
-          const size = Number.parseInt(sizeOutput, 10);
-          if (!Number.isSafeInteger(size) || size < 0 || size > MAX_BLOB_BYTES) {
-            // Redact credentials and escape the repository-controlled path before diagnostics.
-            throw new SecurityGateError(
-              "BLOB_REVIEW_REQUIRED",
-              `Changed file ${JSON.stringify(sanitizeDiagnosticPath(path))} exceeds the 5 MiB automatic scan limit.`,
-            );
-          }
-          content = runGit(rootDir, ["cat-file", "blob", objectId]);
-          contentsByObjectId.set(objectId, content);
-        }
-
         emittedPathObjects.add(pathObjectKey);
-        blobs.push({ path, content });
+        blobs.push({ path, content: contentsByObjectId.get(objectId) });
       }
     }
   }

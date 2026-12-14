@@ -6,19 +6,40 @@ export const DELEGATED_JWT_TTL_SECONDS = 30;
 export const DELEGATED_JWT_REPLAY_SECONDS = 45;
 export const DELEGATED_JWT_MAX_BYTES = 4096;
 
-/** Single JSON body limit for Fastify's parser and guard, keeping their validation boundary aligned. */
+/** Default JSON limit; unrelated delegated operations retain their existing 32 KiB boundary. */
 export const DELEGATED_JSON_BODY_MAX_BYTES = 32_768;
+/** Bounded allowance for 100 members, 100 previous versions, and 500 refund allocations. */
+export const DELEGATED_PURCHASE_JSON_BODY_MAX_BYTES = 131_072;
+
+/** @param method Exact HTTP method. @param target Canonical internal target, without query or fragment. */
+export function delegatedJsonBodyLimit(method: string, target: string): number {
+  const purchaseWrite = (method === "POST" && target === "/v1/purchase-groups") ||
+    (method === "PATCH" && /^\/v1\/purchase-groups\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(target));
+  return purchaseWrite ? DELEGATED_PURCHASE_JSON_BODY_MAX_BYTES : DELEGATED_JSON_BODY_MAX_BYTES;
+}
+
+/** 서버가 검증한 인증 경로이며, 설치된 앱이나 기기의 진위를 증명하는 값은 아니다. */
+export const DelegatedClientChannelSchema = z.enum(["web", "android"]);
+export type DelegatedClientChannel = z.infer<typeof DelegatedClientChannelSchema>;
 
 /** Restricts `scope` to the least-privilege capability the BFF may exercise, not a general user role. */
 export const DelegatedScopeSchema = z.enum([
   "me:read",
+  "profile:read",
+  "profile:write",
   "account:read",
   "account:write",
   "category:read",
   "category:write",
   "transaction:read",
   "transaction:write",
+  "collector:read",
+  "collector:write",
+  "notification:read",
+  "notification:write",
   "dashboard:read",
+  "bank-connection:read",
+  "bank-connection:write",
 ]);
 export type DelegatedScope = z.infer<typeof DelegatedScopeSchema>;
 

@@ -1,0 +1,6 @@
+name = "account_book_frontend"
+description = "가계부 모바일·웹 프론트엔드 개발과 코드 리뷰 담당."
+developer_instructions = """
+작업 트리 AGENTS.md의 팀 운영 규칙을 따른다. 담당 UI·상태·데이터 연결 변경분을 /review로 검토한다.
+변경 대상, 리뷰 결과와 재검 근거를 기획전략·분석팀에 제출한다. 반려 시 지정된 조건으로 보완·재검한다.
+"""

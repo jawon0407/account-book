@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+  <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" tools:node="remove"/>
+  <application android:name="com.accountbook.kbpilot.PilotApp" android:label="Account Book Bank Pilot"
+      android:networkSecurityConfig="@xml/probe_network" android:usesCleartextTraffic="false"
+      tools:replace="android:name,android:label,android:usesCleartextTraffic">
+    <activity android:name="com.accountbook.dev.MainActivity" tools:node="remove"/>
+    <activity android:name="expo.modules.devlauncher.launcher.DevLauncherActivity" tools:node="remove"/>
+    <activity android:name="expo.modules.devlauncher.compose.AuthActivity" tools:node="remove"/>
+    <activity android:name="expo.modules.devlauncher.launcher.errors.DevLauncherErrorActivity" tools:node="remove"/>
+    <activity android:name="com.accountbook.kbpilot.PilotActivity" android:exported="true" android:theme="@style/AppTheme">
+      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+    </activity>
+    <service android:name="com.accountbook.notificationaccess.NotificationAccessService" android:label="Account Book Bank Pilot" tools:replace="android:label"/>
+  </application>
+</manifest>

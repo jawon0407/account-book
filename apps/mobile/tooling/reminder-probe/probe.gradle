@@ -1,0 +1,63 @@
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
+
+@CacheableTask
+abstract class GenerateBillLaunchResources extends DefaultTask {
+    @InputFile @PathSensitive(PathSensitivity.RELATIVE) abstract RegularFileProperty getWriter()
+    @InputFile @PathSensitive(PathSensitivity.RELATIVE) abstract RegularFileProperty getLogo()
+    @OutputDirectory abstract DirectoryProperty getResourcesDirectory()
+    @Inject abstract ExecOperations getExecOperations()
+
+    @TaskAction void generate() {
+        execOperations.exec {
+            commandLine 'node', writer.get().asFile.absolutePath,
+                resourcesDirectory.get().asFile.absolutePath, logo.get().asFile.absolutePath
+        }
+    }
+}
+
+// Explicit debug-only overlay. The ordinary app never includes the fixture bridge.
+def probeRoot = new File(gradle.startParameter.projectDir ?: gradle.startParameter.currentDir, "../tooling/reminder-probe").canonicalFile
+gradle.beforeProject { p ->
+    if (p.path != ':app' || gradle.parent != null) return
+    if (gradle.startParameter.taskNames != [':app:assembleDebug']) {
+        throw new GradleException('The isolated reminder probe is only available for :app:assembleDebug.')
+    }
+    p.pluginManager.withPlugin('com.android.application') {
+        if (p.findProperty('accountBookBillScenario') == 'true') {
+            def generator = p.tasks.register('generateBillScenarioBrandLaunch', GenerateBillLaunchResources) { task ->
+                task.writer.fileValue(new File(probeRoot, '../brand-launch-resources.cjs'))
+                task.logo.fileValue(new File(probeRoot, '../../assets/auth/splash-logo.png'))
+                task.resourcesDirectory.set(p.layout.buildDirectory.dir('generated/billScenarioBrand/res'))
+            }
+            p.extensions.androidComponents.onVariants(p.extensions.androidComponents.selector().withBuildType('debug')) { variant ->
+                variant.sources.res.addGeneratedSourceDirectory(generator) { task -> task.resourcesDirectory }
+            }
+        }
+        p.tasks.matching { it.name == 'createBundleDebugJsAndAssets' }.configureEach {
+            inputs.dir(new File(p.rootDir, '../../../packages/contracts/dist'))
+            inputs.property('embeddedApiOrigin', p.providers.environmentVariable('EXPO_PUBLIC_API_ORIGIN'))
+            inputs.property('isolatedMetroTemp', p.providers.environmentVariable('TMPDIR').orElse('default'))
+        }
+        p.extensions.androidComponents.finalizeDsl { android ->
+            def scenario = p.findProperty('accountBookBillScenario') == 'true'
+            def pilot = p.findProperty('accountBookKbPilot') == 'true'
+            if (pilot && (scenario || p.findProperty('accountBookLiveCapture') != 'true' ||
+                p.findProperty('accountBookBackgroundCapture') != 'true' || p.findProperty('accountBookSyntheticCapture') != 'false'))
+                throw new GradleException('KB pilot requires isolated live background capture.')
+            def pilotRoot = new File(probeRoot, '../kb-pilot')
+            if (scenario && (p.findProperty('accountBookSyntheticCapture') != 'true' || p.findProperty('accountBookLiveCapture') == 'true'))
+                throw new GradleException('The scenario app must exclude live notification sources.')
+            android.buildTypes.debug.applicationIdSuffix = pilot ? '.kbpilot' : scenario ? '.reminderscenario' : '.reminderprobe'
+            android.sourceSets.debug.java.srcDir(new File(pilot ? pilotRoot : probeRoot, 'java'))
+            if (scenario) android.sourceSets.debug.java.srcDir(new File(probeRoot, 'scenario/java'))
+            android.sourceSets.debug.res.srcDir(new File(probeRoot, 'res'))
+            android.sourceSets.debug.res.srcDir(new File(p.rootDir, 'build/reminderProbeRes'))
+            android.sourceSets.debug.manifest.srcFile(new File(pilot ? pilotRoot : probeRoot, scenario ? 'scenario/AndroidManifest.xml' : 'AndroidManifest.xml'))
+            def rn = p.extensions.getByName('react')
+            rn.debuggableVariants.set([])
+            rn.entryFile.set(new File(probeRoot, (scenario || pilot) ? '../../index.js' : 'entry.js'))
+            rn.extraPackagerArgs.set(['--max-workers', '2'])
+        }
+    }
+}
