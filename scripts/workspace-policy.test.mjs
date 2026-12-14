@@ -57,6 +57,9 @@ const approvedPackageLocalSkipLibCheck = [
   "apps/mobile/tsconfig.json",
   "apps/web/tsconfig.json",
   "packages/database/tsconfig.json",
+  // The cross-layer test shares the DB package's dependency declaration exception.
+  // Its source remains strict and the package command must run both configurations.
+  "tests/database/tsconfig.chain.json",
   "tests/database/tsconfig.json",
 ];
 
@@ -244,7 +247,7 @@ test("workspace pins strict TypeScript, boundaries, and verification policy", ()
   );
   assert.equal(
     pkg.scripts["test:legacy"],
-    "node --test scripts/verify-structure.test.mjs scripts/workspace-policy.test.mjs scripts/security/*.test.mjs scripts/security-gate.test.mjs scripts/setup-hooks.test.mjs scripts/local-auth/*.test.mjs",
+    "node --test scripts/verify-structure.test.mjs scripts/workspace-policy.test.mjs scripts/security/*.test.mjs scripts/security-gate.test.mjs scripts/setup-hooks.test.mjs scripts/local-auth/*.test.mjs scripts/mobile-local/*.test.mjs",
   );
   for (const [name, command] of Object.entries(expectedScripts)) {
     assert.equal(pkg.scripts[name], command);
@@ -288,6 +291,25 @@ test("workspace pins strict TypeScript, boundaries, and verification policy", ()
     .map((path) => path.slice(rootDir.length + 1).replaceAll("\\", "/"))
     .sort();
   assert.deepEqual(packageLocalSkipLibCheck, approvedPackageLocalSkipLibCheck);
+  const databaseTestPackage = JSON.parse(readFileSync(join(rootDir, "tests/database/package.json"), "utf8"));
+  const databaseConfig = JSON.parse(readFileSync(join(rootDir, "tests/database/tsconfig.json"), "utf8"));
+  const chainConfig = JSON.parse(readFileSync(join(rootDir, "tests/database/tsconfig.chain.json"), "utf8"));
+  assert.equal(databaseTestPackage.scripts.typecheck, "tsc --noEmit && tsc --project tsconfig.chain.json");
+  const signedHttpDatabaseTests = [
+    "notification-http-chain.test.ts",
+    "notification-duplicate-scenarios.test.ts",
+  ];
+  assert.deepEqual(databaseConfig.exclude, signedHttpDatabaseTests);
+  assert.equal(chainConfig.extends, "../../tsconfig.base.json");
+  assert.deepEqual(chainConfig.compilerOptions, {
+    noEmit: true,
+    skipLibCheck: true,
+    experimentalDecorators: true,
+    emitDecoratorMetadata: true,
+    module: "ESNext",
+    moduleResolution: "Bundler",
+  });
+  assert.deepEqual(chainConfig.include, [...signedHttpDatabaseTests, "../../apps/api/src/types/**/*.d.ts"]);
   for (const boundary of ["apps/*", "packages/*", "tests/*"]) {
     assert.equal(workspace.includes(`  - ${boundary}`), true);
   }
