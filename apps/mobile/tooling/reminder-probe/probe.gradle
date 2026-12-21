@@ -18,8 +18,29 @@ abstract class GenerateBillLaunchResources extends DefaultTask {
 
 // Explicit debug-only overlay. The ordinary app never includes the fixture bridge.
 def probeRoot = new File(gradle.startParameter.projectDir ?: gradle.startParameter.currentDir, "../tooling/reminder-probe").canonicalFile
+gradle.settingsEvaluated { settings ->
+    if (gradle.parent != null) return
+    def qwen = settings.providers.gradleProperty('accountBookSyntheticQwen').orNull == 'true'
+    if (settings.providers.gradleProperty('android.kotlinVersion').orNull == '2.3.20' && !qwen) {
+        throw new GradleException('The experimental Kotlin override is only for the Qwen fixture.')
+    }
+    if (qwen) {
+        if (gradle.startParameter.taskNames != [':app:assembleDebug']) {
+            throw new GradleException('The Qwen fixture engine is only available for :app:assembleDebug.')
+        }
+        settings.include(':qwen-fixture-engine')
+        settings.project(':qwen-fixture-engine').projectDir = new File(probeRoot, '../qwen-scenario/engine').canonicalFile
+    }
+}
 gradle.beforeProject { p ->
-    if (p.path != ':app' || gradle.parent != null) return
+    if (gradle.parent != null) return
+    if (p == p.rootProject && p.findProperty('accountBookSyntheticQwen') == 'true') {
+        // Expo's catalog override does not change the root buildscript's RN Kotlin plugin.
+        def compilerVersion = p.providers.gradleProperty('android.kotlinVersion').orNull
+        if (compilerVersion != '2.3.20') throw new GradleException('Qwen fixture compiler must be Kotlin 2.3.20.')
+        p.buildscript.dependencies.add('classpath', "org.jetbrains.kotlin:kotlin-gradle-plugin:${compilerVersion}")
+    }
+    if (p.path != ':app') return
     if (gradle.startParameter.taskNames != [':app:assembleDebug']) {
         throw new GradleException('The isolated reminder probe is only available for :app:assembleDebug.')
     }
@@ -42,21 +63,23 @@ gradle.beforeProject { p ->
         p.extensions.androidComponents.finalizeDsl { android ->
             def scenario = p.findProperty('accountBookBillScenario') == 'true'
             def pilot = p.findProperty('accountBookKbPilot') == 'true'
+            def qwen = p.findProperty('accountBookSyntheticQwen') == 'true'
             if (pilot && (scenario || p.findProperty('accountBookLiveCapture') != 'true' ||
                 p.findProperty('accountBookBackgroundCapture') != 'true' || p.findProperty('accountBookSyntheticCapture') != 'false'))
                 throw new GradleException('KB pilot requires isolated live background capture.')
             def pilotRoot = new File(probeRoot, '../kb-pilot')
             if (scenario && (p.findProperty('accountBookSyntheticCapture') != 'true' || p.findProperty('accountBookLiveCapture') == 'true'))
                 throw new GradleException('The scenario app must exclude live notification sources.')
-            android.buildTypes.debug.applicationIdSuffix = pilot ? '.kbpilot' : scenario ? '.reminderscenario' : '.reminderprobe'
-            android.sourceSets.debug.java.srcDir(new File(pilot ? pilotRoot : probeRoot, 'java'))
+            android.buildTypes.debug.applicationIdSuffix = qwen ? '.qwenscenario' : pilot ? '.kbpilot' : scenario ? '.reminderscenario' : '.reminderprobe'
+            android.sourceSets.debug.java.srcDir(new File((pilot || qwen) ? pilotRoot : probeRoot, 'java'))
             if (scenario) android.sourceSets.debug.java.srcDir(new File(probeRoot, 'scenario/java'))
             android.sourceSets.debug.res.srcDir(new File(probeRoot, 'res'))
             android.sourceSets.debug.res.srcDir(new File(p.rootDir, 'build/reminderProbeRes'))
-            android.sourceSets.debug.manifest.srcFile(new File(pilot ? pilotRoot : probeRoot, scenario ? 'scenario/AndroidManifest.xml' : 'AndroidManifest.xml'))
+            android.sourceSets.debug.manifest.srcFile(qwen ? new File(probeRoot, '../qwen-scenario/AndroidManifest.xml') :
+              new File(pilot ? pilotRoot : probeRoot, scenario ? 'scenario/AndroidManifest.xml' : 'AndroidManifest.xml'))
             def rn = p.extensions.getByName('react')
             rn.debuggableVariants.set([])
-            rn.entryFile.set(new File(probeRoot, (scenario || pilot) ? '../../index.js' : 'entry.js'))
+            rn.entryFile.set(new File(probeRoot, (scenario || pilot || qwen) ? '../../index.js' : 'entry.js'))
             rn.extraPackagerArgs.set(['--max-workers', '2'])
         }
     }

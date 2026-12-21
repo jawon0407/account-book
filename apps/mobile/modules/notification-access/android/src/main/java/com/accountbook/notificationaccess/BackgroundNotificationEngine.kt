@@ -28,9 +28,11 @@ class BackgroundNotificationEngine(
   private val onStop: () -> Unit = {},
   private val billTarget: SyntheticBillTarget? = null,
   private val scheduleExpiry: ((Long, () -> Unit) -> (() -> Unit))? = null,
-  private val dispatchClose: ((() -> Unit) -> Unit) = { it() }
+  private val dispatchClose: ((() -> Unit) -> Unit) = { it() },
+  private val evidenceModel: ((String, () -> Boolean) -> String?)? = null
 ) {
   private val gate = BackgroundCaptureGate(elapsed)
+  private val sourcePolicy = CaptureSourcePolicy(syntheticOnly, evidenceModel != null)
   private var session: BackgroundCaptureSession? = null
   private var pendingStart: BackgroundCaptureSession? = null
   private var startedAt = 0L
@@ -41,6 +43,7 @@ class BackgroundNotificationEngine(
   private val pilot = liveEnabled && !syntheticOnly
   private var expiresAt = Long.MAX_VALUE
   private var claimed = false
+  private var triedSyntheticQwen = false
   private var cancelExpiry: (() -> Unit)? = null
   private class Close(val until:Long) {
     val done=CountDownLatch(1)
@@ -121,6 +124,7 @@ class BackgroundNotificationEngine(
     val windowEnd=expiresAt
     lifecycle++; starting = false; gate.stop(); session = null; pendingStart = null; inFlight = 0
     cancelExpiry?.invoke(); cancelExpiry = null; expiresAt = Long.MAX_VALUE; claimed = false
+    triedSyntheticQwen = false
     seen.clear(); billReceipts.clear(); repairing.clear(); parsed = 0; unrecognized = 0; stored = 0; reason = cause
     if (cause == null) stage = null
     transport.cancel()
@@ -150,7 +154,8 @@ class BackgroundNotificationEngine(
 
   /** 출처 검사에는 본문을 읽지 않는다. 지원하지 않는 일반 대화/광고 앱은 호출 전 제거할 수 있다. */
   @Synchronized fun accepts(source: String, tag: String?): Boolean = if (syntheticOnly)
-    CaptureSourcePolicy(true).accepts(source, tag)
+    sourcePolicy.accepts(source, tag) &&
+      (tag != SyntheticQwenEvidence.TAG || session?.origin == SyntheticQwenEvidence.ORIGIN)
   else pilot && session?.pilotSource == source
 
   /**
@@ -189,6 +194,7 @@ class BackgroundNotificationEngine(
     if (!current()) return
     try { dispatch {
       var authorityChecked = false
+      var claimedForInference = false
       try {
         if (repairOnly) {
           // Only a digest reaches this path; never read the notification a second time.
@@ -202,13 +208,15 @@ class BackgroundNotificationEngine(
         if (!mayRead() || !transport.verify(value, mayRead) || !mayRead()) {
           synchronized(this) { if (current()) stop("authority_unavailable") }; return@dispatch
         }
-        val result: CashPreview
+        val ruled: CashPreview?
+        var evidence: BankPushEvidence.Input? = null
         authorityChecked = true
         synchronized(this) {
           if (claimed || !mayRead()) return@dispatch
           val (title, body) = content()
           stage = if (title.isBlank() || body.isBlank()) "content_unavailable" else "examined"
-          if (syntheticOnly && title == "NH농협카드") {
+          val isolatedQwen = syntheticOnly && value.origin == SyntheticQwenEvidence.ORIGIN && tag == SyntheticQwenEvidence.TAG
+          if (!isolatedQwen && syntheticOnly && title == "NH농협카드") {
             try {
               val zone = billTarget?.enabledZone(value.userId, value.deviceId, value.collectorVersion, value.consentVersion)
               if (zone != null && mayRead()) {
@@ -226,25 +234,67 @@ class BackgroundNotificationEngine(
             }
             return@dispatch
           }
-          result = when (val decision = NotificationSourceParser.decide(source, title, body, receivedAt,
-              syntheticLayoutTag = if (syntheticOnly) tag else null,
-              allowPaymentDetails = !pilot)) {
+          // Reserved fixtures cannot take the ordinary rule path, even if mislabeled.
+          val decision = if (isolatedQwen) CashDecision.Ignore else
+            NotificationSourceParser.decide(source, title, body, receivedAt,
+              syntheticLayoutTag = if (syntheticOnly) tag else null, allowPaymentDetails = !pilot)
+          ruled = when (decision) {
             is CashDecision.Record -> decision.preview
             CashDecision.ReviewFormat -> {
               stage = "format_rejected"
               if (pilot) stop("pilot_format") else unrecognized++
               return@dispatch
             }
-            CashDecision.Ignore -> return@dispatch
+            CashDecision.Ignore -> {
+              if (evidenceModel == null || receivedAt <= 0 || (syntheticOnly &&
+                  (triedSyntheticQwen || value.origin != SyntheticQwenEvidence.ORIGIN))) return@dispatch
+              evidence = BankPushEvidence.prepare(source, title, body, isolatedQwen)
+              if (evidence == null) {
+                if (isolatedQwen) { stage = "format_rejected"; unrecognized++ }
+                return@dispatch
+              }
+              if (syntheticOnly) triedSyntheticQwen = true
+              null
+            }
           }
-          parsed++
-          stage = "parsed"
-          if (pilot) claimed = true
+          // Existing bank pilot still claims the single receipt before leaving the lock.
+          if (pilot) {
+            claimed = true
+            claimedForInference = ruled == null
+          }
+        }
+        val canCommit = if (ruled != null) current else {
+          // The OS object was already consumed inside the original five-second gate.
+          { current() && elapsed() - arrived < 20_000L }
+        }
+        val result = ruled ?: run {
+          val candidate = checkNotNull(evidence)
+          if (!canCommit()) return@dispatch
+          // Model cannot hold the session lock or authorize its own result.
+          val verified = candidate.verified(evidenceModel?.invoke(candidate.prompt, canCommit), receivedAt)
+          if (!canCommit()) return@dispatch
+          if (verified == null) {
+            synchronized(this) {
+              if (canCommit()) {
+                stage = "format_rejected"
+                if (pilot) stop("pilot_format") else unrecognized++
+              }
+            }
+            return@dispatch
+          }
+          if (!transport.verify(value, canCommit) || !canCommit()) {
+            synchronized(this) { if (current()) stop("authority_unavailable") }
+            return@dispatch
+          }
+          verified
+        }
+        synchronized(this) {
+          if (!canCommit()) return@dispatch
+          parsed++; stage = "sending"
         }
         val event = CaptureEvent.from(source, result, eventRun, arrived)
-        synchronized(this) { if (!current()) return@dispatch; stage = "sending" }
         // POST is never retried. Transport may read the same receipt once if response is uncertain.
-        val outcome = transport.send(value, event, current)
+        val outcome = transport.send(value, event, canCommit)
         synchronized(this) {
           if (!current()) return@dispatch
           if (outcome == "stored") stage = "stored"
@@ -260,7 +310,14 @@ class BackgroundNotificationEngine(
       } catch (_: Exception) {
         synchronized(this) { if (current()) stop(if (authorityChecked) "delivery_unconfirmed" else "authority_unavailable") }
       } finally {
-        synchronized(this) { expireIfDue(); if (current()) { inFlight--; if(repairOnly) repairing.remove(keyHash) } }
+        synchronized(this) {
+          expireIfDue()
+          if (current() && claimedForInference) stop("delivery_unconfirmed")
+          else if (current()) {
+            inFlight--
+            if (repairOnly) repairing.remove(keyHash)
+          }
+        }
       }
     } } catch (_: Exception) { synchronized(this) { if (current()) stop("dispatch_failed") } }
     }
