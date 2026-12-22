@@ -15,6 +15,12 @@ interface BackgroundNotificationTransport {
 }
 class BackgroundAuthenticationExpired : Exception("CAPTURE_AUTH_REFRESH_REQUIRED")
 
+/** Run only inference off the capture lane; enqueue the returned continuation on that same capture lane. */
+fun interface CaptureEvidenceScheduler {
+  /** False means the bounded model lane is busy; no continuation is then scheduled. */
+  fun trySchedule(infer: () -> (() -> Unit)): Boolean
+}
+
 /**
  * 새 알림 한 건씩 검증→판독→전달한다. 화면 수명에 의존하지 않고 재시작은 항상 명시적이다.
  * 원문 디스크 저장·영속 토큰·자동 재전송은 없다. 새 OS 알림 객체는 최대 8개/5초 동안만 대기한다.
@@ -29,7 +35,8 @@ class BackgroundNotificationEngine(
   private val billTarget: SyntheticBillTarget? = null,
   private val scheduleExpiry: ((Long, () -> Unit) -> (() -> Unit))? = null,
   private val dispatchClose: ((() -> Unit) -> Unit) = { it() },
-  private val evidenceModel: ((String, () -> Boolean) -> String?)? = null
+  private val evidenceModel: ((String, () -> Boolean) -> String?)? = null,
+  private val evidenceScheduler: CaptureEvidenceScheduler? = null
 ) {
   private val gate = BackgroundCaptureGate(elapsed)
   private val sourcePolicy = CaptureSourcePolicy(syntheticOnly, evidenceModel != null)
@@ -195,6 +202,45 @@ class BackgroundNotificationEngine(
     try { dispatch {
       var authorityChecked = false
       var claimedForInference = false
+      var handedOff = false
+      fun onFailure(failure: Exception) {
+        synchronized(this) {
+          if (current()) stop(when {
+            failure is BackgroundAuthenticationExpired -> "auth_refresh_required"
+            authorityChecked -> "delivery_unconfirmed"
+            else -> "authority_unavailable"
+          })
+        }
+      }
+      fun release() {
+        synchronized(this) {
+          expireIfDue()
+          if (current() && claimedForInference) stop("delivery_unconfirmed")
+          else if (current()) {
+            inFlight--
+            if (repairOnly) repairing.remove(keyHash)
+          }
+        }
+      }
+      fun deliver(result: CashPreview, canCommit: () -> Boolean) {
+        synchronized(this) {
+          if (!canCommit()) return
+          parsed++; stage = "sending"
+        }
+        val event = CaptureEvent.from(source, result, eventRun, arrived)
+        // POST is never retried. Transport may read the same receipt once if response is uncertain.
+        val outcome = transport.send(value, event, canCommit)
+        synchronized(this) {
+          if (!current()) return
+          if (outcome == "stored") stage = "stored"
+          if (pilot) stop(if (outcome == "stored") "pilot_complete" else outcome)
+          else when (outcome) {
+            "stored" -> stored++
+            "linked", "review", "discarded" -> reason = outcome
+            else -> stop(outcome)
+          }
+        }
+      }
       try {
         if (repairOnly) {
           // Only a digest reaches this path; never read the notification a second time.
@@ -263,16 +309,20 @@ class BackgroundNotificationEngine(
             claimedForInference = ruled == null
           }
         }
-        val canCommit = if (ruled != null) current else {
-          // The OS object was already consumed inside the original five-second gate.
-          { current() && elapsed() - arrived < 20_000L }
+        if (ruled != null) {
+          deliver(ruled, current)
+          return@dispatch
         }
-        val result = ruled ?: run {
-          val candidate = checkNotNull(evidence)
-          if (!canCommit()) return@dispatch
+        val candidate = checkNotNull(evidence)
+        // The OS object was already consumed inside the original five-second gate.
+        val canCommit = { current() && elapsed() - arrived < 20_000L }
+        fun infer(): CashPreview? {
           // Model cannot hold the session lock or authorize its own result.
-          val verified = candidate.verified(evidenceModel?.invoke(candidate.prompt, canCommit), receivedAt)
-          if (!canCommit()) return@dispatch
+          if (!canCommit()) return null
+          return candidate.verified(evidenceModel?.invoke(candidate.prompt, canCommit), receivedAt)
+        }
+        fun deliverEvidence(verified: CashPreview?) {
+          if (!canCommit()) return
           if (verified == null) {
             synchronized(this) {
               if (canCommit()) {
@@ -280,44 +330,36 @@ class BackgroundNotificationEngine(
                 if (pilot) stop("pilot_format") else unrecognized++
               }
             }
-            return@dispatch
+            return
           }
           if (!transport.verify(value, canCommit) || !canCommit()) {
             synchronized(this) { if (current()) stop("authority_unavailable") }
-            return@dispatch
+            return
           }
-          verified
+          deliver(verified, canCommit)
         }
-        synchronized(this) {
-          if (!canCommit()) return@dispatch
-          parsed++; stage = "sending"
-        }
-        val event = CaptureEvent.from(source, result, eventRun, arrived)
-        // POST is never retried. Transport may read the same receipt once if response is uncertain.
-        val outcome = transport.send(value, event, canCommit)
-        synchronized(this) {
-          if (!current()) return@dispatch
-          if (outcome == "stored") stage = "stored"
-          if (pilot) stop(if (outcome == "stored") "pilot_complete" else outcome)
-          else when (outcome) {
-            "stored" -> stored++
-            "linked", "review", "discarded" -> reason = outcome
-            else -> stop(outcome)
+        // The asynchronous lane is restricted to the isolated fixture. Live pilot
+        // ordering and its single-claim close behavior remain on the original lane.
+        if (syntheticOnly && evidenceScheduler != null) {
+          handedOff = evidenceScheduler.trySchedule {
+            val answer = runCatching { infer() }
+            val resume: () -> Unit = {
+              try { if (canCommit()) deliverEvidence(answer.getOrThrow()) }
+              catch (failure: Exception) { onFailure(failure) }
+              finally { release() }
+            }
+            resume
           }
+          // An older cancelled model can still occupy that one slot briefly.
+          // Busy means no candidate, not a failure of this session's authority.
+          if (!handedOff) deliverEvidence(null)
+        } else {
+          deliverEvidence(infer())
         }
-      } catch (_: BackgroundAuthenticationExpired) {
-        synchronized(this) { if (current()) stop("auth_refresh_required") }
-      } catch (_: Exception) {
-        synchronized(this) { if (current()) stop(if (authorityChecked) "delivery_unconfirmed" else "authority_unavailable") }
+      } catch (failure: Exception) {
+        onFailure(failure)
       } finally {
-        synchronized(this) {
-          expireIfDue()
-          if (current() && claimedForInference) stop("delivery_unconfirmed")
-          else if (current()) {
-            inFlight--
-            if (repairOnly) repairing.remove(keyHash)
-          }
-        }
+        if (!handedOff) release()
       }
     } } catch (_: Exception) { synchronized(this) { if (current()) stop("dispatch_failed") } }
     }

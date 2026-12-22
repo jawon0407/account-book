@@ -13,6 +13,7 @@ private const val statement = "계좌 거래 완료"
 
 private class Run(private val host: String = origin,
   private val bankSource: String? = null,
+  scheduler: CaptureEvidenceScheduler? = null,
   private val reply: (String, Run) -> String? = { _, _ -> exact }) {
   val records = mutableListOf<CaptureEvent>()
   var now = 100L
@@ -20,6 +21,8 @@ private class Run(private val host: String = origin,
   var reads = 0
   var calls = 0
   private val wall = 1793757600000L
+  private val session = BackgroundCaptureSession.create(host, "A".repeat(43),
+    "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", 1, 1, host, bankSource)
   private val transport = object : BackgroundNotificationTransport {
     override fun verify(session: BackgroundCaptureSession, current: () -> Boolean) = authority && current()
     override fun send(session: BackgroundCaptureSession, event: CaptureEvent, current: () -> Boolean): String {
@@ -33,15 +36,16 @@ private class Run(private val host: String = origin,
       check(current()); calls++
       check(!prompt.contains("잔액") && !prompt.contains("수수료") && !prompt.contains("합성 정산 확인"))
       reply(prompt, this)
-    })
+    }, evidenceScheduler = scheduler)
   init {
     engine.connection(true)
-    check(engine.start(BackgroundCaptureSession.create(host, "A".repeat(43),
-      "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", 1, 1, host, bankSource)))
+    restart()
   }
+  fun restart() = check(engine.start(session))
   fun receive(key: String = "same", source: String = "com.android.shell",
-    notificationTag: String = tag, headline: String = title, message: String = body) {
-    engine.receive(key, source, notificationTag, false, wall, { it() }) { reads++; headline to message }
+    notificationTag: String = tag, headline: String = title, message: String = body,
+    dispatch: (() -> Unit) -> Unit = { it() }) {
+    engine.receive(key, source, notificationTag, false, wall, dispatch) { reads++; headline to message }
   }
 }
 
@@ -54,6 +58,9 @@ private fun checkOne(records: List<CaptureEvent>) {
 
 fun checkSyntheticQwenLedger() {
   checkBankRouting()
+  checkRulesDoNotWaitForModel()
+  checkAsyncEvidenceCannotOutliveAuthority()
+  checkBusyModelAndLateErrorKeepRuleLaneAvailable()
   check(NotificationSourceParser.decide("com.android.shell", title, body, 1793757600000L) == CashDecision.Ignore)
   val positive = Run()
   positive.receive(); positive.receive(); positive.receive("new-id")
@@ -97,6 +104,82 @@ fun checkSyntheticQwenLedger() {
     headline = "출금 4,900원", message = "모의상점 오픈뱅킹출금 4,900원")
   check(known.calls == 0 && known.records.single().amount == 4900L)
   println("PASS: synthetic Qwen receipt gates, original evidence, revocation, deadline, and legacy rule")
+}
+
+private fun checkRulesDoNotWaitForModel() {
+  val ingress = ArrayDeque<() -> Unit>()
+  val model = ArrayDeque<() -> (() -> Unit)>()
+  val dispatch: (() -> Unit) -> Unit = { ingress.addLast(it) }
+  val run = Run(scheduler = CaptureEvidenceScheduler { model.addLast(it); true }) { _, attempt ->
+    attempt.now += 1_000L
+    attempt.receive(key = "rule-while-qwen", notificationTag = "account-book-test-kb-layout-C01",
+      headline = "출금 4,900원", message = "모의상점 오픈뱅킹출금 4,900원", dispatch = dispatch)
+    ingress.removeFirst().invoke()
+    check(attempt.records.single().amount == 4_900L) { "Known rule must finish before the model responds" }
+    attempt.now += 5_001L
+    exact
+  }
+  run.receive(key = "slow-qwen", dispatch = dispatch)
+  ingress.removeFirst().invoke()
+  check(model.size == 1 && run.records.isEmpty())
+  val resume = model.removeFirst().invoke()
+  check(run.records.size == 1) { "Model lane must not access the transport" }
+  dispatch(resume)
+  ingress.removeFirst().invoke()
+  check(run.calls == 1)
+  check(run.records.map { it.amount }.sorted() == listOf(2_340L, 4_900L)) {
+    "A rule arriving during model inference did not survive the unchanged body deadline: " +
+      "reads=${run.reads}, receipts=${run.records.size}, stopReason=${run.engine.snapshot()["reason"]}"
+  }
+  check(run.engine.snapshot()["running"] == true && run.engine.snapshot()["stored"] == 2)
+}
+
+private fun checkAsyncEvidenceCannotOutliveAuthority() {
+  for (revoke in listOf<(Run) -> Unit>({ it.authority = false }, { it.engine.connection(false) },
+      { it.engine.stop() }, { it.now += 20_000L })) {
+    val model = ArrayDeque<() -> (() -> Unit)>()
+    val run = Run(scheduler = CaptureEvidenceScheduler { model.addLast(it); true })
+    run.receive()
+    val resume = model.removeFirst().invoke()
+    check(run.calls == 1 && run.records.isEmpty())
+    revoke(run)
+    resume()
+    check(run.records.isEmpty())
+  }
+  val old = ArrayDeque<() -> (() -> Unit)>()
+  val run = Run(scheduler = CaptureEvidenceScheduler { old.addLast(it); true })
+  run.receive()
+  val resumeOld = old.removeFirst().invoke()
+  run.restart()
+  run.receive(key = "new-rule", notificationTag = "account-book-test-kb-layout-C01",
+    headline = "출금 4,900원", message = "모의상점 오픈뱅킹출금 4,900원")
+  resumeOld()
+  check(run.records.single().amount == 4_900L && run.engine.snapshot()["running"] == true &&
+    run.engine.snapshot()["stored"] == 1)
+}
+
+private fun checkBusyModelAndLateErrorKeepRuleLaneAvailable() {
+  val busy = Run(scheduler = CaptureEvidenceScheduler { false }) { _, _ ->
+    error("A busy model must not start another inference")
+  }
+  busy.receive()
+  check(busy.records.isEmpty() && busy.calls == 0 && busy.engine.snapshot()["running"] == true)
+  busy.receive(key = "rule-after-busy", notificationTag = "account-book-test-kb-layout-C01",
+    headline = "출금 4,900원", message = "모의상점 오픈뱅킹출금 4,900원")
+  check(busy.records.single().amount == 4_900L)
+
+  val model = ArrayDeque<() -> (() -> Unit)>()
+  val late = Run(scheduler = CaptureEvidenceScheduler { model.addLast(it); true }) { _, _ ->
+    throw IllegalStateException("Synthetic model error")
+  }
+  late.receive()
+  val resume = model.removeFirst().invoke()
+  late.now += 20_000L
+  resume()
+  check(late.calls == 1 && late.records.isEmpty() && late.engine.snapshot()["running"] == true)
+  late.receive(key = "rule-after-late-error", notificationTag = "account-book-test-kb-layout-C01",
+    headline = "출금 4,900원", message = "모의상점 오픈뱅킹출금 4,900원")
+  check(late.records.single().amount == 4_900L)
 }
 
 private fun checkBankRouting() {
