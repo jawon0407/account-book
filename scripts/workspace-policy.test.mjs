@@ -68,6 +68,7 @@ const expectedWorkspaceOverrides = {
   "query-string@7.1.3>decode-uri-component": "0.5.1",
   "browserslist@4.29.3": "4.28.7",
   "xcode@3.0.1>uuid": "11.1.1",
+  "simple-plist@1.3.1>plist": "5.2.2",
   "next@16.4.6>sharp": "-",
   "next@16.4.6>postcss": "8.5.23",
   "next@16.4.6>baseline-browser-mapping": "2.11.0",
@@ -166,6 +167,7 @@ function assertPatchedProductionResolutions(lockfile) {
     lockfile.slice(snapshotsStart),
   ];
   const patchedEntries = [
+    /^ {2}plist@5\.2\.2:(?: \{\})?\r?$/mu,
     /^ {2}decode-uri-component@0\.5\.1:(?: \{\})?\r?$/mu,
     /^ {2}source-map-js@1\.2\.2:(?: \{\})?\r?$/mu,
     /^ {2}postcss@8\.5\.23:\r?$/mu,
@@ -177,6 +179,7 @@ function assertPatchedProductionResolutions(lockfile) {
     /^ {2}zod@4\.6\.6:(?: \{\})?\r?$/mu,
   ];
   const vulnerableEntries = [
+    /^ {2}plist@(?:[0-4]\.\d+\.\d+|5\.0\.\d+|5\.1\.[01]):/mu,
     /^ {2}decode-uri-component@0\.(?:[0-4]\.\d+|5\.0):(?: \{\})?\r?$/mu,
     /^ {2}source-map-js@1\.2\.1:(?: \{\})?\r?$/mu,
     /^ {2}postcss@8\.5\.22:\r?$/mu,
@@ -483,6 +486,16 @@ test("lockfile resolves only patched production dependency versions", () => {
     /patched production dependency resolution/u,
   );
   for (const section of ["packages", "snapshots"]) {
+    // GHSA-rwwr-mcmf-whxp and CVE-2026-148718 together cover plist <5.1.2.
+    for (const version of ["3.1.1", "5.0.0", "5.0.1", "5.1.0", "5.1.1"]) {
+      assert.throws(
+        () => assertPatchedProductionResolutions(
+          lockfile.replace(`\n${section}:`, `\n${section}:\n  plist@${version}:`),
+        ),
+        /vulnerable production dependency resolution/u,
+        `reject plist@${version} in ${section}`,
+      );
+    }
     assert.throws(
       () => assertPatchedProductionResolutions(
         lockfile.replace(`\n${section}:`, `\n${section}:\n  decode-uri-component@0.5.0:`),
