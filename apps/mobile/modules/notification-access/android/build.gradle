@@ -11,6 +11,52 @@ version = '0.1.0'
 def syntheticCapture = providers.gradleProperty('accountBookSyntheticCapture').orElse('false').get()
 def backgroundCapture = providers.gradleProperty('accountBookBackgroundCapture').orElse('false').get()
 def liveCapture = providers.gradleProperty('accountBookLiveCapture').orElse('false').get()
+def syntheticQwen = providers.gradleProperty('accountBookSyntheticQwen').orElse('false').get()
+if (!(syntheticQwen in ['true', 'false'])) throw new GradleException('Invalid synthetic Qwen switch.')
+if (syntheticQwen == 'true') {
+  if (syntheticCapture != 'true' || backgroundCapture != 'true' || liveCapture != 'false' ||
+      providers.gradleProperty('accountBookKbPilot').orNull == 'true' ||
+      providers.gradleProperty('accountBookBillScenario').orNull == 'true' ||
+      providers.environmentVariable('EXPO_PUBLIC_API_ORIGIN').orNull != 'https://localhost:3419') {
+    throw new GradleException('Qwen fixture requires an isolated synthetic background build and the exact local API origin.')
+  }
+  // Upgrade only the isolated Expo build; do not override AGP classpath alignment.
+  if (rootProject.findProject(':qwen-fixture-engine') == null ||
+      providers.gradleProperty('android.kotlinVersion').orNull != '2.3.20' ||
+      rootProject.ext.kotlinVersion != '2.3.20') {
+    throw new GradleException('Qwen fixture requires its Java runtime overlay and Kotlin 2.3.20.')
+  }
+  dependencies { debugImplementation project(':qwen-fixture-engine') }
+  gradle.taskGraph.whenReady { graph ->
+    def app = rootProject.project(':app')
+    def dsl = app.extensions.getByName('android')
+    def expected = new File(rootProject.projectDir, '../tooling/qwen-scenario/AndroidManifest.xml').canonicalFile
+    if (gradle.startParameter.taskNames != [':app:assembleDebug'] || !graph.hasTask(':app:assembleDebug') ||
+        !dsl.productFlavors.isEmpty() || dsl.defaultConfig.applicationId != 'com.accountbook.dev' ||
+        dsl.buildTypes.debug.applicationIdSuffix != '.qwenscenario' ||
+        dsl.sourceSets.debug.manifest.srcFile.canonicalFile != expected)
+      throw new GradleException('Refusing Qwen outside its isolated synthetic debug APK.')
+    [project, app].each { consumer ->
+      def modules = consumer.configurations.getByName('debugCompileClasspath')
+        .incoming.resolutionResult.allComponents.collect { it.moduleVersion }.findAll { it != null }
+      if (modules.any { it.group.startsWith('com.google.ai.edge.litert') }) {
+        throw new GradleException("Qwen runtime leaked into ${consumer.path} Kotlin compile classpath.")
+      }
+    }
+    def packaged = app.configurations.getByName('debugRuntimeClasspath')
+      .incoming.resolutionResult.allComponents.collect { it.moduleVersion }.findAll { it != null }
+    if (!packaged.any { it.group == 'com.google.ai.edge.litertlm' && it.name == 'litertlm-android' && it.version == '0.20.0' }) {
+      throw new GradleException('The pinned LiteRT-LM runtime is missing from the fixture APK.')
+    }
+    def compiler = rootProject.buildscript.configurations.getByName('classpath')
+      .incoming.resolutionResult.allComponents.collect { it.moduleVersion }.findAll { it != null }
+    if (!compiler.any { it.group == 'org.jetbrains.kotlin' && it.name == 'kotlin-gradle-plugin' &&
+        it.version == rootProject.ext.kotlinVersion }) {
+      throw new GradleException('The fixture Kotlin compiler does not match the Expo catalog.')
+    }
+    logger.lifecycle('Qwen fixture: app and listener compile classpaths isolated; pinned LiteRT-LM present at runtime.')
+  }
+}
 if (liveCapture == 'true' && providers.gradleProperty('accountBookKbPilot').orNull != 'true')
   throw new GradleException('Live notification capture is limited to the isolated KB pilot.')
 if (liveCapture == 'true') gradle.taskGraph.whenReady { graph ->
@@ -39,6 +85,7 @@ android {
     buildConfigField 'boolean', 'SYNTHETIC_CAPTURE_ONLY', 'false'
     buildConfigField 'boolean', 'BACKGROUND_CAPTURE_ENABLED', 'false'
     buildConfigField 'boolean', 'LIVE_CAPTURE_ENABLED', 'false'
+    buildConfigField 'boolean', 'SYNTHETIC_QWEN_ENABLED', 'false'
     // Ordinary builds cannot opt into the isolated pilot's origin at runtime.
     buildConfigField 'String', 'CAPTURE_API_ORIGIN', '"https://localhost:3000"'
   }
@@ -47,7 +94,9 @@ android {
       buildConfigField 'boolean', 'SYNTHETIC_CAPTURE_ONLY', syntheticCapture
       buildConfigField 'boolean', 'BACKGROUND_CAPTURE_ENABLED', backgroundCapture
       buildConfigField 'boolean', 'LIVE_CAPTURE_ENABLED', liveCapture
+      buildConfigField 'boolean', 'SYNTHETIC_QWEN_ENABLED', syntheticQwen
       if (liveCapture == 'true') buildConfigField 'String', 'CAPTURE_API_ORIGIN', '"https://localhost:3420"'
+      if (syntheticQwen == 'true') buildConfigField 'String', 'CAPTURE_API_ORIGIN', '"https://localhost:3419"'
       if (providers.gradleProperty('accountBookBillScenario').orNull == 'true') {
         if (syntheticCapture != 'true' || backgroundCapture != 'true' || liveCapture != 'false') {
           throw new GradleException('Bill scenario requires synthetic-only background capture.')
@@ -56,5 +105,9 @@ android {
       }
     }
     release { buildConfigField 'boolean', 'SYNTHETIC_CAPTURE_ONLY', 'false' }
+  }
+  sourceSets {
+    if (syntheticQwen != 'true') debug.java.srcDir('src/noQwen/java')
+    release.java.srcDir('src/noQwen/java')
   }
 }

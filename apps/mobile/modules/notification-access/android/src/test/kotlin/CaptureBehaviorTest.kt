@@ -4,6 +4,7 @@ package com.accountbook.notificationaccess
 fun main() {
   checkBackgroundTransport()
   checkBackgroundCapture()
+  checkSyntheticQwenLedger()
   checkFinancialFormats()
   checkFinancialMessageFormats()
   checkCardBills()
@@ -39,6 +40,9 @@ fun main() {
   check(!normal.accepts("com.android.shell", "account-book-test-expense"))
   check(synthetic.packageName == "com.android.shell")
   check(synthetic.accepts("com.android.shell", "account-book-test-expense"))
+  check(!synthetic.accepts("com.android.shell", "account-book-test-qwen-ledger")) {
+    "The isolated Qwen fixture must not reach the ordinary synthetic receiver"
+  }
   listOf(null, "", "other-tag", "account-book-test-").forEach {
     check(!synthetic.accepts("com.android.shell", it))
   }

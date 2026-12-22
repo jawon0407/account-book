@@ -1,4 +1,10 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import {
+  NotificationReceiptSchema,
+  SyntheticNotificationIngestionInputSchema,
+  TransactionListResponseSchema,
+} from "@account-book/contracts";
 import { Pool } from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { notificationHttpFixture } from "../../apps/api/test-fixtures/notification-http.js";
@@ -250,3 +256,121 @@ it("preserves setup guidance through mobile/BFF/Nest and stores only a new event
     );
   }
 });
+
+it.skipIf(process.env.RUN_QWEN_LEDGER_REPLAY !== "1")(
+  "persists the Kotlin Qwen replay exactly once and refuses a conflicting or invalid request",
+  async () => {
+    // The Kotlin host verifier produces this body through the actual Android HTTPS serializer.
+    // An explicit run must fail if no artifact was provided; never substitute a hand-built event.
+    const serialized = await readFile(
+      new URL(
+        "../../apps/mobile/dist/native-tests/qwen-ledger-event.json",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const event = SyntheticNotificationIngestionInputSchema.parse(
+      JSON.parse(serialized),
+    );
+    const expected = {
+      sourceApp: "com.android.shell",
+      parserVersion: "financial-message-v1",
+      type: "expense",
+      amountKrw: 2_340,
+      counterpartyName: "모의하늘상점",
+    };
+    expect(event).toMatchObject(expected);
+    expect(event.paymentInstrument).toBeUndefined();
+
+    async function counts() {
+      const {
+        rows: [count],
+      } = await db.admin.query<{
+        receipts: number;
+        entries: number;
+      }>(
+        `select (select count(*)::int from finance.notification_receipts where user_id=$1) as receipts,
+          (select count(*)::int from finance.transaction_history where user_id=$1) as entries`,
+        [user],
+      );
+      if (!count) throw new Error("Missing disposable database count");
+      return count;
+    }
+    function send(body: string) {
+      return controller.handle(
+        "notificationsCreate",
+        new Request(`${origin}/api/native/notification-transactions`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+          },
+          body,
+        }),
+      );
+    }
+
+    const before = await counts();
+    const previous = await db.admin.query(
+      "select 1 from finance.notification_receipts where user_id=$1 and event_id=$2",
+      [user, event.eventId],
+    );
+    expect(previous.rows).toEqual([]);
+    const first = await send(serialized);
+    expect(first.status).toBe(201);
+    const receipt = NotificationReceiptSchema.parse(await first.json());
+    expect(receipt.eventId).toBe(event.eventId);
+    // Legacy stored responses omit status; the Android HTTPS transport defaults it to stored.
+    expect(receipt.status ?? "stored").toBe("stored");
+    expect(receipt.transactionId).not.toBeNull();
+    const afterFirst = {
+      receipts: before.receipts + 1,
+      entries: before.entries + 1,
+    };
+    expect(await counts()).toEqual(afterFirst);
+    const stored = await db.admin.query(
+      "select status, transaction_id from finance.notification_receipts where user_id=$1 and event_id=$2",
+      [user, event.eventId],
+    );
+    expect(stored.rows).toEqual([
+      { status: "stored", transaction_id: receipt.transactionId },
+    ]);
+
+    const replay = await send(serialized);
+    expect(replay.status).toBe(201);
+    expect(await replay.json()).toEqual(receipt);
+    expect(await counts()).toEqual(afterFirst);
+
+    const conflict = await send(JSON.stringify({ ...event, amountKrw: 2_341 }));
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toMatchObject({
+      code: "LEDGER_IDEMPOTENCY_CONFLICT",
+    });
+    const invalid = await send(
+      JSON.stringify({
+        ...event,
+        eventId: randomUUID(),
+        rawText: "synthetic-only invalid field",
+      }),
+    );
+    expect(invalid.status).toBe(400);
+    expect(await counts()).toEqual(afterFirst);
+
+    const list = await controller.handle(
+      "transactionsList",
+      new Request(`${origin}/api/native/transactions`, {
+        headers: { authorization: `Bearer ${token}` },
+      }),
+    );
+    expect(list.status).toBe(200);
+    const { items } = TransactionListResponseSchema.parse(await list.json());
+    expect(items.filter(({ id }) => id === receipt.transactionId)).toEqual([
+      expect.objectContaining({
+        id: receipt.transactionId,
+        kind: expected.type,
+        amountKrw: expected.amountKrw,
+        counterpartyName: expected.counterpartyName,
+      }),
+    ]);
+  },
+);

@@ -1,0 +1,21 @@
+plugins {
+  id 'com.android.library'
+}
+
+// Intentionally no Kotlin or Expo plugin. Only the adapter API is visible to consumers.
+android {
+  namespace 'com.accountbook.notificationaccess.qwenfixture'
+  compileSdk rootProject.ext.compileSdkVersion
+  defaultConfig {
+    minSdk rootProject.ext.minSdkVersion
+  }
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+  sourceSets.main.java.setSrcDirs(['../../../modules/notification-access/android/src/qwenFixture/java'])
+}
+
+dependencies {
+  implementation 'com.google.ai.edge.litertlm:litertlm-android:0.20.0'
+}

@@ -1,13 +1,19 @@
 package com.accountbook.notificationaccess
 
+import android.content.Context
 import android.os.SystemClock
 import java.util.Timer
 import java.util.TimerTask
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
+import java.util.function.BooleanSupplier
 
 /** OS 객체의 수명을 제한하는 실행 어댑터. 앱 프로세스가 종료되면 자격/대기열 모두 사라진다. */
 object BackgroundNotificationRuntime {
+  @Volatile private var fixtureContext: Context? = null
+  fun initialize(context: Context) {
+    if (BuildConfig.SYNTHETIC_QWEN_ENABLED) fixtureContext = context.applicationContext
+  }
   private val worker = Executors.newSingleThreadExecutor()
   private val closer = Executors.newSingleThreadExecutor()
   private val expiry = Timer("notification-expiry", true)
@@ -22,7 +28,11 @@ object BackgroundNotificationRuntime {
       expiry.schedule(task, delay)
       val cancel: () -> Unit = { task.cancel(); expiry.purge(); Unit }
       cancel
-    }, { task -> closer.execute(task) })
+    }, { task -> closer.execute(task) },
+    evidenceModel = if (BuildConfig.SYNTHETIC_QWEN_ENABLED && BuildConfig.SYNTHETIC_CAPTURE_ONLY &&
+      !BuildConfig.LIVE_CAPTURE_ENABLED && BuildConfig.CAPTURE_API_ORIGIN == SyntheticQwenEvidence.ORIGIN) {
+      { prompt, current -> fixtureContext?.let { SyntheticQwenModel.infer(it, prompt, BooleanSupplier { current() }) } }
+    } else null)
   /** @param read OS 콜백이 제공한 본문 읽기. 최대 5초 후 참조 자체를 폐기한다. */
   fun receive(key: String, source: String, tag: String?, summary: Boolean, postedAt: Long,
     read: () -> Pair<String, String>) {
