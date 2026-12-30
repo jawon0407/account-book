@@ -1,4 +1,5 @@
 import { drizzle } from "drizzle-orm/node-postgres";
+import type { PoolConfig } from "pg";
 import * as schema from "./schema/auth.js";
 
 /**
@@ -8,9 +9,9 @@ import * as schema from "./schema/auth.js";
  * @returns 매 호출마다 만드는 새 Drizzle node-postgres 클라이언트.
  * @throws 빈 문자열 또는 공백뿐인 문자열이면 오류. 드라이버 생성 오류도 호출자에게 전달된다.
  */
-export function createDatabaseClient(connectionString: string) {
-  if (!connectionString.trim()) throw new Error("connectionString must not be blank");
-  const database = drizzle({ connection: connectionString, schema });
+export function createDatabaseClient(connection: string | PoolConfig) {
+  if (typeof connection === "string" && !connection.trim()) throw new Error("connectionString must not be blank");
+  const database = drizzle({ connection, schema });
   let reportedIdleError = false;
   // 유휴 연결 오류를 풀별 최초 한 번의 고정 진단으로 바꾼다. 오류와 client 인수는 비밀 노출을 막기 위해 사용하지 않는다.
   database.$client.on("error", () => {

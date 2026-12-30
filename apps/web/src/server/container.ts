@@ -7,6 +7,7 @@ import {
   type KeyObject,
 } from "node:crypto";
 import { createDatabaseClient } from "@account-book/database";
+import { privateBetaPgConfig } from "@account-book/database/private-beta";
 import { EmailAuthService } from "./auth/email-auth-service.js";
 import { AccountAccess } from "./auth/account-access.js";
 import { FakeAuthProvider } from "./auth/fake-auth-provider.js";
@@ -228,10 +229,16 @@ function delegatedSigningKey(
  * @returns 프로세스 공유 DB 클라이언트.
  * @throws 기존과 다른 연결 문자열 또는 DB 클라이언트 생성 실패.
  */
-function databaseClient(connectionString: string): ReturnType<typeof createDatabaseClient> {
-  const fingerprint = createHash("sha256").update(connectionString).digest("base64url");
+function databaseClient(
+  connectionString: string,
+  environment: Readonly<Record<string, string | undefined>>,
+): ReturnType<typeof createDatabaseClient> {
+  const canonical = serverUrl(connectionString, new Set(["postgres:", "postgresql:"]), false).toString();
+  const beta = privateBetaPgConfig(environment, "app_bff_login", connectionString);
+  if (beta && environment.AUTH_ADAPTER_MODE === "fake") return invalidConfiguration();
+  const fingerprint = createHash("sha256").update(beta ? "beta:" : "other:").update(canonical).digest("base64url");
   if (sharedDatabase === undefined) {
-    sharedDatabase = createDatabaseClient(connectionString);
+    sharedDatabase = createDatabaseClient(beta ?? canonical);
     sharedDatabaseFingerprint = fingerprint;
   } else if (sharedDatabaseFingerprint !== fingerprint) {
     return invalidConfiguration();
@@ -269,12 +276,13 @@ export type RequestContainer = Readonly<{
 export function createRequestContainer(environment: Readonly<Record<string, string | undefined>> = process.env): RequestContainer {
   try {
     const runtime = resolveAuthRuntime(environment);
-    const databaseUrl = serverUrl(required(environment, "DATABASE_URL"), new Set(["postgres:", "postgresql:"]), false).toString();
+    const databaseUrl = required(environment, "DATABASE_URL");
     const apiInternalUrl = serverUrl(required(environment, "API_INTERNAL_URL"), new Set(["http:", "https:"]), true);
     const tokenKeyring = keyring(environment);
     const csrfKey = canonicalKey(required(environment, "AUTH_CSRF_HMAC_KEY"));
     const signingKey = delegatedSigningKey(environment, tokenKeyring, csrfKey);
-    const repository = new PostgresAuthRepository(databaseClient(databaseUrl));
+    const database = databaseClient(databaseUrl, environment);
+    const repository = new PostgresAuthRepository(database);
     const provider = runtime.mode === "fake"
       ? new FakeAuthProvider(environment.AUTH_FAKE_PROVIDER_URL === undefined ? undefined : { tokenUrl: fakeProviderUrl(required(environment, "AUTH_FAKE_PROVIDER_URL")) })
       : new SupabaseAuthAdapter({
@@ -283,10 +291,10 @@ export function createRequestContainer(environment: Readonly<Record<string, stri
         });
     const sessions = new SessionService(repository, tokenKeyring, async (refreshToken) => provider.refresh(refreshToken));
     const androidSessions = new SessionService(repository, tokenKeyring, refreshToken => provider.refresh(refreshToken), undefined, undefined, "android");
-    const nativeLimiter = new NativeRateLimiter((text, values) => databaseClient(databaseUrl).$client.query(text, values), csrfKey);
+    const nativeLimiter = new NativeRateLimiter((text, values) => database.$client.query(text, values), csrfKey);
     const email = new EmailAuthService(provider, sessions, repository, tokenKeyring);
     const oauth = new OAuthService(repository, provider, sessions, tokenKeyring);
-    const registration = new NativeRegistration((text, values) => databaseClient(databaseUrl).$client.query(text, values), tokenKeyring);
+    const registration = new NativeRegistration((text, values) => database.$client.query(text, values), tokenKeyring);
     const recovery = new PasswordRecoveryService(repository, provider, tokenKeyring, registration);
     const delegatedJwtSigner = new DelegatedJwtSigner({
       keyId: signingKey.keyId,
@@ -295,7 +303,7 @@ export function createRequestContainer(environment: Readonly<Record<string, stri
     });
     const delegatedApiClient = new DelegatedApiClient(apiInternalUrl, delegatedJwtSigner);
     const authController = new AuthController({
-      accountAccess: new AccountAccess((text, values) => databaseClient(databaseUrl).$client.query(text, values), csrfKey),
+      accountAccess: new AccountAccess((text, values) => database.$client.query(text, values), csrfKey),
       enabledProviders: runtime.enabledProviders,
       configuredOrigin: runtime.origin,
       secureCookies: true,
@@ -314,7 +322,7 @@ export function createRequestContainer(environment: Readonly<Record<string, stri
       authController,
       nativeEntryController: new NativeEntryController(runtime.origin, new NativeEntryService({
         origin: runtime.origin, keyring: tokenKeyring,
-        flows: new PostgresNativeFlowRepository((text, values) => databaseClient(databaseUrl).$client.query(text, values)),
+        flows: new PostgresNativeFlowRepository((text, values) => database.$client.query(text, values)),
         email, oauth, recovery, registration, sessions: androidSessions, provider, enabledProviders: runtime.enabledProviders,
         now: () => new Date(),
         // Current shipped identity is development-only. Production app links/signing need a separate reviewed configuration.
@@ -326,7 +334,7 @@ export function createRequestContainer(environment: Readonly<Record<string, stri
         limiter: nativeLimiter,
         reminderProviderPolicy: environment.AUTH_REMINDER_PROVIDER_POLICY,
         reminderAllowed: async (digest, scope) => {
-          const { rows } = await databaseClient(databaseUrl).$client.query(
+          const { rows } = await database.$client.query(
             "select app_private.reminder_allowed($1,$2,$3,$4,$5) as allowed",
             [Buffer.from(digest), scope.userId, scope.deviceId, scope.collectorVersion, scope.consentVersion]);
           if (rows.length !== 1 || typeof rows[0]?.allowed !== "boolean") throw new Error("REMINDER_UNAVAILABLE");
