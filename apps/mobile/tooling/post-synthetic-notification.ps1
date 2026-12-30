@@ -1,7 +1,8 @@
 ﻿param(
   [Parameter(Mandatory=$true)][string]$AdbPath,
   [Parameter(Mandatory=$true)][ValidatePattern('^[A-Za-z0-9._:-]+$')][string]$Serial,
-  [Parameter(Mandatory=$true)][ValidateSet('expense','income','approval','amount-mismatch','current-expense','duplicate-expense','nh-income','nh-fee','mg-expense','mg-fee','card-bill','card-payment','L02','L04','L06','L10','L12','L14','C01')][string]$Case
+  [Parameter(Mandatory=$true)][ValidateSet('expense','income','approval','amount-mismatch','current-expense','duplicate-expense','nh-income','nh-fee','mg-expense','mg-fee','card-bill','card-payment','L02','L04','L06','L10','L12','L14','C01','qwen-ledger','qwen-rule','qwen-out','qwen-in','qwen-conflict','qwen-pending','qwen-cancelled','qwen-ad')][string]$Case,
+  [ValidatePattern('^[A-Fa-f0-9]{64}$')][string]$QwenApkSha256
 )
 $ErrorActionPreference = 'Stop'
 # Fixed, fictional examples only. No real notifications, permissions or account data are read.
@@ -51,6 +52,63 @@ if ($Case -match '^(L02|L04|L06|L10|L12|L14|C01)$') {
   if ($id -in @('L06','L14')) { $body += "`n잔액 91,000원" }
   if ($id -eq 'C01') { $body = "$party 오픈뱅킹출금 ${amount}원" }
   $tag = "account-book-test-kb-layout-$id"
+}
+if ($Case -like 'qwen-*') {
+  if (!$QwenApkSha256) { throw 'Pass the verified Qwen fixture APK digest.' }
+  $package = 'com.accountbook.dev.qwenscenario'
+  $user = (& $AdbPath -s $Serial shell am get-current-user | Out-String).Trim()
+  if ($LASTEXITCODE -ne 0 -or $user -cne '0') { throw 'Use the primary Android user for the isolated Qwen test.' }
+  $installed = @(& $AdbPath -s $Serial shell pm path --user 0 $package)
+  if ($LASTEXITCODE -ne 0 -or $installed.Count -ne 1 -or
+      $installed[0] -cnotmatch '^package:(/data/app/(?:~~[A-Za-z0-9_+=-]+/)?com\.accountbook\.dev\.qwenscenario-[A-Za-z0-9_+=-]+/base\.apk)\z') {
+    throw 'Expected the isolated Qwen fixture app.'
+  }
+  $digest = (& $AdbPath -s $Serial shell sha256sum $Matches[1]) -split '\s+' | Select-Object -First 1
+  if ($LASTEXITCODE -ne 0 -or $digest -ne $QwenApkSha256) { throw 'Installed Qwen fixture APK differs.' }
+  $listeners = (& $AdbPath -s $Serial shell settings --user 0 get secure enabled_notification_listeners | Out-String).Trim()
+  $own = @($listeners.Split(':') | Where-Object { $_ -match '^com\.accountbook(?:\.[A-Za-z0-9_]+)*/' })
+  if ($LASTEXITCODE -ne 0 -or $own.Count -ne 1 -or $own[0] -cne "$package/com.accountbook.notificationaccess.NotificationAccessService") {
+    throw 'The Qwen fixture must be the only enabled Account Book test listener.'
+  }
+  # Use ordinary capture tags for the matrix. A new Android POST is not a replay of an event ID.
+  $tag = "account-book-test-bank-transfer-$Case-$([Guid]::NewGuid().ToString('N'))"
+  switch ($Case) {
+    'qwen-rule' {
+      $tag = 'account-book-test-kb-layout-C01'
+      $title = '출금 4,900원'
+      $body = '모의상점 오픈뱅킹출금 4,900원'
+    }
+    'qwen-out' {
+      $title = '거래 완료'
+      $body = "거래상대: 모의하늘상점`n수수료: 90원`n거래금액: 2,340원`n처리상태: 완료`n거래구분: 출금`n잔액: 93,000원"
+    }
+    'qwen-in' {
+      $title = '입출금 알림'
+      $body = "처리금액: 6,730원`n입출금구분: 입금`n거래처: 모의가람서점`n처리상태: 완료"
+    }
+    'qwen-conflict' {
+      $title = '계좌 거래 완료'
+      $body = "처리상태: 완료`n거래구분: 출금`n거래금액: 2,340원`n처리금액: 90원"
+    }
+    'qwen-pending' {
+      $title = '입출금 알림'
+      $body = "처리상태: 예정`n입출금구분: 입금`n처리금액: 6,730원"
+    }
+    'qwen-cancelled' {
+      $title = '거래 완료'
+      $body = "거래구분: 출금`n거래금액: 2,340원`n처리상태: 승인 취소"
+    }
+    'qwen-ad' {
+      $title = '거래 완료'
+      $body = "처리상태: 광고`n거래구분: 입금`n거래금액: 1,500원"
+    }
+    'qwen-ledger' {
+      $tag = 'account-book-test-qwen-ledger'
+      $title = '합성 정산 확인'
+      $body = "처리상태: 완료`n거래구분: 출금`n거래금액: 2,340원`n거래상대: 모의하늘상점`n잔액: 93,000원`n수수료: 90원"
+    }
+    default { throw 'Unknown Qwen fixture' }
+  }
 }
 # Shell text is exclusively from the closed cases above; no user-supplied body is interpolated.
 $command = "cmd notification post -S bigtext -t '$title' '$tag' '$body'"

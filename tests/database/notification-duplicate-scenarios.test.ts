@@ -11,6 +11,8 @@ import { notificationHttpFixture } from "../../apps/api/test-fixtures/notificati
 import { UserDatabase } from "../../apps/api/src/core/user-database.js";
 import { NotificationTransactionsRepository } from "../../apps/api/src/notification-transactions/notification-transactions.repository.js";
 import { NotificationReviewsRepository } from "../../apps/api/src/notification-transactions/notification-reviews.repository.js";
+import { LedgerSummaryRepository } from "../../apps/api/src/transactions/ledger-summary.repository.js";
+import { TransactionsRepository } from "../../apps/api/src/transactions/transactions.repository.js";
 import {
   changeCollector,
   seedCollectorSession,
@@ -414,6 +416,77 @@ it.each([
     });
   },
 );
+
+it("counts only confirmed unique receipts in the same account ledger and category summary", async () => {
+  const { user, send } = await setupEmptyLedger();
+  const runId = randomUUID();
+  const original: NotificationIngestionInput = {
+    eventId: randomUUID(),
+    sourceApp: "com.kbstar.kbbank",
+    parserVersion: "kb-v1",
+    paymentInstrument: "kb-check-card",
+    type: "expense",
+    amountKrw: 5_000,
+    counterpartyName: "모의상점",
+    collectorVersion: 1,
+    consentVersion: 1,
+    receivedAt: new Date(postedAt).toISOString(),
+    arrival: { runId, elapsedMs: 10_000 },
+  };
+  const fresh = (event: NotificationIngestionInput, offset: number): NotificationIngestionInput => ({
+    ...event,
+    eventId: randomUUID(),
+    receivedAt: new Date(postedAt + offset).toISOString(),
+    arrival: { runId, elapsedMs: 10_000 + offset },
+  });
+  const recorded = await send(original);
+  expect(recorded.transactionId).toBeTruthy();
+  expect(await send(original)).toEqual(recorded);
+  const forwarded = {
+    ...original,
+    sourceApp: "viva.republica.toss",
+    parserVersion: "toss-v1",
+  } satisfies NotificationIngestionInput;
+  expect(await send(fresh(forwarded, 1_000))).toMatchObject({
+    status: "linked",
+    transactionId: recorded.transactionId,
+  });
+  expect(await send(fresh({
+    ...forwarded,
+    paymentInstrument: "unknown",
+    amountKrw: 19_800,
+    counterpartyName: "모의다른상점",
+  }, 2_000))).toMatchObject({ status: "review", transactionId: null });
+  expect(await snapshot(user)).toEqual({
+    count: 1,
+    amount: 5_000,
+    receipts: ["linked", "review", "stored"],
+    candidates: ["pending", "same"],
+  });
+  const second = await send(fresh(original, 60_000));
+  expect(second.transactionId).toBeTruthy();
+  expect(second.transactionId).not.toBe(recorded.transactionId);
+  expect(await snapshot(user)).toEqual({
+    count: 2,
+    amount: 10_000,
+    receipts: ["linked", "review", "stored", "stored"],
+    candidates: ["pending", "same"],
+  });
+  const database = new UserDatabase(pool);
+  const range = { from: "2026-11-02", to: "2026-11-02" };
+  const rows = await new TransactionsRepository(database).list(user, range);
+  expect(rows.items.map((entry) => entry.id).sort()).toEqual(
+    [recorded.transactionId, second.transactionId].sort(),
+  );
+  const totals = { count: 2, expenseKrw: 10_000, incomeKrw: 0 };
+  const summary = await new LedgerSummaryRepository(database).get(user, {
+    ...range,
+    groupBy: "category",
+  });
+  expect(summary.groupBy).toBe("category");
+  expect(summary.totals).toMatchObject(totals);
+  expect(summary.buckets).toMatchObject([{ key: "uncategorized", totals }]);
+});
 
 // Replay the native serializer output; the last controls vary only account/time evidence at the server.
 it.skipIf(process.env.RUN_TOSS_PAYMENT_REPLAY !== "1").each(tossReplayCases)(
