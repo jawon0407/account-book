@@ -39,7 +39,7 @@ type Match = {
   links: string;
   payment_instrument: NotificationIngestionInput["paymentInstrument"] | null;
 };
-/** 같은 활성 세션의 다른 출처만 검색. 본문 시각이 없을 때만 수신 기준 최근 24시간을 사용한다. */
+/** 같은 활성 세션의 다른 출처만 검색한다. 새 이벤트의 출처가 이미 연결된 행은 재사용하지 않는다. */
 export async function matchNotification(
   client: DbClient,
   userId: string,
@@ -57,6 +57,10 @@ export async function matchNotification(
  (select count(*) from finance.notification_receipts x where x.user_id=r.user_id and x.transaction_id=t.id) as links
  from finance.notification_receipts r join finance.transaction_history t on t.user_id=r.user_id and t.id=r.transaction_id
  where r.user_id=$1 and r.collector_session=$2 and r.match_key=$3 and r.source_app<>$4 and t.deleted_at is null
+ and not exists (
+   select 1 from finance.notification_receipts x
+   where x.user_id=r.user_id and x.transaction_id=t.id and x.source_app=$4
+ )
  and ($10::text is null or nullif(r.payment_instrument,'unknown') is null or r.payment_instrument=$10)
  and ($5::uuid is null or r.account_id is null or r.account_id=$5)
  and ($8::bytea is null or r.hint3 is null or r.hint3=$8)
