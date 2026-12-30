@@ -157,6 +157,7 @@ export async function openNotificationConsentDatabase(
     if (storage && ingestion) {
       await admin.query(await readFile(new URL("../../../supabase/migrations/20261214011500_notification_payment_instrument.sql", import.meta.url), "utf8"));
       await admin.query(await readFile(new URL("../../../supabase/migrations/20261222114000_synthetic_notification_fee.sql", import.meta.url), "utf8"));
+      await admin.query(await readFile(new URL("../../../supabase/migrations/20261230150100_notification_linked_bank_account.sql", import.meta.url), "utf8"));
       await admin.query(await readFile(new URL("./synthetic-notification-fee-fixture.sql", import.meta.url), "utf8"));
     }
     await admin.query("reset role");
