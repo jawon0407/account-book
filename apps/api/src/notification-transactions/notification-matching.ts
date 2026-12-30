@@ -66,7 +66,11 @@ export async function matchNotification(
  and ($8::bytea is null or r.hint3 is null or r.hint3=$8)
  and ($9::bytea is null or r.hint4 is null or r.hint4=$9)
  and case when $6::timestamptz is not null and r.evidence_at is not null then r.evidence_at=$6
- else r.received_at between $7::timestamptz-interval '24 hours' and $7::timestamptz+interval '5 seconds' end
+ -- KB/Toss can reach the server in either order. Only the review window is symmetric.
+ else r.received_at between $7::timestamptz-interval '24 hours' and $7::timestamptz+
+   case when $10::text='kb-check-card' and r.payment_instrument=$10
+     then interval '24 hours' else interval '5 seconds' end
+ end
  order by r.received_at desc,r.event_id limit 21 for update of t`,
       [
         userId,
