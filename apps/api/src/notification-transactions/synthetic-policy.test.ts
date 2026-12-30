@@ -63,6 +63,33 @@ describe("development-only notification storage", () => {
   const event = { eventId: user, collectorVersion: 1, consentVersion: 1,
     sourceApp: "com.kbstar.kbbank" as const, parserVersion: "kb-v1" as const, type: "expense" as const,
     amountKrw: 2000, counterpartyName: "Synthetic Shop", receivedAt: "2026-11-04T01:00:00.000Z" };
+  const feeEvent = {
+    ...event, sourceApp: "com.android.shell", parserVersion: "financial-message-v1", feeKrw: 370,
+  } as const;
+  const localFee = {
+    NODE_ENV: "development", NOTIFICATION_INGESTION_MODE: "synthetic", NOTIFICATION_TEST_USER_ID: user,
+    API_HOST: "127.0.0.1", API_DATABASE_URL: "postgresql://fixture:fixture@127.0.0.1:5432/account_book_consent_test",
+  };
+  it("only routes a fee from the disposable synthetic configuration to the collector transaction", async () => {
+    const denied = Error("isolated collector denied");
+    const db = { runCollector: vi.fn().mockRejectedValue(denied) };
+    const repo = policy.syntheticNotificationRepository(db as never, localFee);
+    await expect(repo.create(user, user, feeEvent)).rejects.toBe(denied);
+    expect(db.runCollector).toHaveBeenCalledOnce();
+  });
+  it.each([
+    { NODE_ENV: "production" },
+    { API_HOST: "0.0.0.0" },
+    { API_DATABASE_URL: undefined },
+    { API_DATABASE_URL: localFee.API_DATABASE_URL.replace("127.0.0.1", "hosted.example.test") },
+    { API_DATABASE_URL: localFee.API_DATABASE_URL.replace("account_book_consent_test", "account_book") },
+    { API_DATABASE_URL: localFee.API_DATABASE_URL + "?host=hosted.example.test" },
+  ])("does not reach the database for a fee outside the disposable fixture", async (change) => {
+    const db = { runCollector: vi.fn() };
+    const repo = policy.syntheticNotificationRepository(db as never, { ...localFee, ...change });
+    await expect(repo.create(user, user, feeEvent)).rejects.toMatchObject({ status: 503 });
+    expect(db.runCollector).not.toHaveBeenCalled();
+  });
   it.each([
     {...pilot,NODE_ENV:"production"}, {...pilot,NODE_ENV:"test"},
     {...pilot,NOTIFICATION_PILOT_USER_ID:"invalid"}, {...pilot,NOTIFICATION_PILOT_USER_ID:undefined},

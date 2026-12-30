@@ -90,6 +90,86 @@ afterAll(async () => {
   }
 });
 
+function postSyntheticFee(eventId: string, amountKrw: number, feeKrw?: number) {
+  return controller.handle("notificationsCreate", new Request(`${origin}/api/native/notification-transactions`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      eventId, amountKrw, feeKrw, collectorVersion: 1, consentVersion: 1,
+      sourceApp: "com.android.shell", parserVersion: "financial-message-v1",
+      type: "income", counterpartyName: "Synthetic Fee Counterparty", receivedAt: "2026-11-02T01:00:00.000Z",
+    }),
+  }));
+}
+
+it("stores a linked separate expense once without changing the main amount or exposing the fee reference", async () => {
+  const id = randomUUID();
+  const first = await postSyntheticFee(id, 19_800, 370);
+  expect(first.status).toBe(201);
+  const publicReceipt = NotificationReceiptSchema.parse(await first.json());
+  const { rows } = await db.admin.query(
+    `select a.id, a.amount_krw::int as amount, a.kind, b.amount_krw::int as fee, b.kind as fee_kind,
+       b.counterparty_name as fee_party, b.memo as fee_memo, a.occurred_at=b.occurred_at as same_time
+      from finance.notification_receipts r
+      join finance.transaction_history a on a.user_id=r.user_id and a.id=r.transaction_id
+      join finance.transaction_history b on b.user_id=r.user_id and b.id=r.fee_transaction_id
+      where r.user_id=$1 and r.event_id=$2`,
+    [user, id],
+  );
+  expect(rows).toEqual([{
+    id: publicReceipt.transactionId, amount: 19_800, kind: "income", fee: 370, fee_kind: "expense",
+    fee_party: null, fee_memo: "수수료", same_time: true,
+  }]);
+  const same = await postSyntheticFee(id, 19_800, 370);
+  expect(same.status).toBe(201);
+  expect(await same.json()).toEqual(publicReceipt);
+  expect((await postSyntheticFee(id, 19_800, 371)).status).toBe(409);
+  expect((await db.admin.query(
+    "select kind, amount_krw::int as amount from finance.transaction_history where user_id=$1 and amount_krw in (19800,370,371) order by amount desc",
+    [user],
+  )).rows).toEqual([{ kind: "income", amount: 19_800 }, { kind: "expense", amount: 370 }]);
+});
+
+it("rolls back the original and receipt when storage rejects the separate fee", async () => {
+  const id = randomUUID();
+  await db.admin.query("alter table finance.transaction_history add constraint synthetic_fee_test_failure check (amount_krw <> 373)");
+  try {
+    expect((await postSyntheticFee(id, 19_801, 373)).status).toBe(503);
+    const { rows } = await db.admin.query(
+      `select
+         (select count(*)::int from finance.notification_receipts where user_id=$1 and event_id=$2) as receipts,
+         (select count(*)::int from finance.transaction_history where user_id=$1 and amount_krw in (19801,373)) as entries`,
+      [user, id],
+    );
+    expect(rows).toEqual([{ receipts: 0, entries: 0 }]);
+  } finally {
+    await db.admin.query("alter table finance.transaction_history drop constraint synthetic_fee_test_failure");
+  }
+});
+
+it.each([
+  { condition: "missing marker", sql: "delete from app_private.synthetic_notification_fee_fixture", amount: 19_802 },
+  { condition: "wrong marker", sql: "update app_private.synthetic_notification_fee_fixture set purpose='other-local-purpose'", amount: 19_803 },
+])("denies a fee when the local DB has a $condition but accepts the ordinary synthetic receipt", async ({ sql, amount }) => {
+  const id = randomUUID();
+  await db.admin.query(sql);
+  try {
+    expect((await postSyntheticFee(id, amount, 374)).status).toBe(503);
+    const { rows } = await db.admin.query(
+      `select
+         (select count(*)::int from finance.notification_receipts where user_id=$1 and event_id=$2) as receipts,
+         (select count(*)::int from finance.transaction_history where user_id=$1 and amount_krw in ($3,374)) as entries`,
+      [user, id, amount],
+    );
+    expect(rows).toEqual([{ receipts: 0, entries: 0 }]);
+    expect((await postSyntheticFee(id, amount)).status).toBe(201);
+  } finally {
+    await db.admin.query(`insert into app_private.synthetic_notification_fee_fixture
+      values (true,current_database(),'notification-fee-disposable-v1')
+      on conflict (singleton) do update set database_name=excluded.database_name,purpose=excluded.purpose`);
+  }
+});
+
 it.each([
   { lost: false, counterpartyName: "Synthetic Shop" },
   { lost: true, counterpartyName: "Synthetic Shop" },
