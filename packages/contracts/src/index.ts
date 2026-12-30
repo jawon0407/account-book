@@ -197,6 +197,7 @@ export {
   NotificationSourceAppSchema,
   NotificationParserSchema,
   AccountSuffixSchema,
+  notificationMappingRestriction,
   SourceMappingSaveSchema,
   SourceMappingSchema,
   SourceMappingListSchema,
