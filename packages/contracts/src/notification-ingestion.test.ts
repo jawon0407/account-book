@@ -19,6 +19,30 @@ const value = {
 };
 
 describe("minimal notification ingestion contract", () => {
+  it.each([
+    "com.kakao.talk",
+    "com.samsung.android.messaging",
+    "com.google.android.apps.messaging",
+    "com.android.messaging",
+    "com.android.mms",
+    "com.kbstar.kbbank",
+  ])("rejects real message-format ingestion from %s", (sourceApp) => {
+    expect(NotificationIngestionInputSchema.safeParse({
+      ...value, sourceApp, parserVersion: "financial-message-v1",
+    }).success).toBe(false);
+    if (sourceApp !== value.sourceApp) {
+      expect(NotificationIngestionInputSchema.safeParse({
+        ...value, sourceApp, parserVersion: "kb-v1",
+      }).success).toBe(false);
+    }
+  });
+
+  it("keeps the message-format ingestion fixture available to the shell", () => {
+    expect(SyntheticNotificationIngestionInputSchema.safeParse({
+      ...value, sourceApp: "com.android.shell", parserVersion: "financial-message-v1",
+    }).success).toBe(true);
+  });
+
   it("accepts unassigned income/expense without an account or category", () => {
     expect(NotificationIngestionInputSchema.parse(value)).toEqual(value);
     expect(

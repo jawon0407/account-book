@@ -3,10 +3,11 @@ import { Alert, Modal, View, Switch } from "react-native";
 import { Text } from "./app-typography";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { randomUUID } from "expo-crypto";
-import type {
-  Account,
-  SourceMapping,
-  SourceMappingSave,
+import {
+  notificationMappingRestriction,
+  type Account,
+  type SourceMapping,
+  type SourceMappingSave,
 } from "@account-book/contracts";
 import type { VersionedSettings } from "../ledger/versioned-settings";
 import type { SessionManager } from "../auth/session-manager";
@@ -43,6 +44,10 @@ export function SourceMappingsScreen({
   }, [model, manager]);
   const d = state.draft,
     locked = state.saving || state.blocked;
+  const original = d && state.items.find((row) => row.id === d.id);
+  const retired = !!original && !!notificationMappingRestriction(original.sourceApp, original.parserVersion);
+  const restrictedDraft = !!d && !!notificationMappingRestriction(d.sourceApp, d.parserVersion);
+  const canSave = !locked && !error && (retired ? !!original?.enabled && !d?.enabled : !restrictedDraft);
   function close() {
     if (state.saving) return;
     if (d) {
@@ -70,7 +75,7 @@ export function SourceMappingsScreen({
           <Text style={common.secondary}>
             실제 은행 연결이 아니에요. 선택한 출처·형식·끝자리가 맞을 때 앞으로
             들어오는 거래의 장부 계좌를 지정해요. 여러 계좌가 맞으면 미지정으로
-            남겨요.
+            남겨요. 카카오톡·문자 알림은 연결하지 않아요.
           </Text>
           {error || state.error ? (
             <Text style={common.error} accessibilityRole="alert">
@@ -79,23 +84,31 @@ export function SourceMappingsScreen({
           ) : null}
           {d ? (
             <>
+              {retired && <Text style={common.secondary}>지원이 종료된 알림 연결이에요. 사용을 끌 수 있지만 다시 켤 수 없어요.</Text>}
               <Field
                 label="알림을 보낸 앱 패키지"
                 value={d.sourceApp}
-                editable={!locked}
+                editable={!locked && !retired}
                 autoCapitalize="none"
-                onChangeText={(sourceApp) => model.edit({ sourceApp })}
+                onChangeText={(sourceApp) => model.edit({
+                  sourceApp,
+                  ...(sourceApp !== "com.android.shell" && d.parserVersion === "financial-message-v1" ? { parserVersion: "kb-v1" } : {}),
+                })}
                 hint="예: com.kbstar.kbbank · 합성 시험: com.android.shell"
               />
               <ChoiceField
                 label="알림 판독 형식"
                 value={d.parserVersion}
-                disabled={locked}
+                disabled={locked || retired}
                 options={[
                   { id: "kb-v1", name: "KB 입출금" },
                   { id: "kakao-v1", name: "카카오뱅크 입출금" },
                   { id: "toss-v1", name: "토스 입출금" },
-                  { id: "financial-message-v1", name: "금융 문자·메시지" },
+                  ...(d.sourceApp === "com.android.shell"
+                    ? [{ id: "financial-message-v1", name: "합성 검수 전용 형식" }]
+                    : retired && d.parserVersion === "financial-message-v1"
+                      ? [{ id: "financial-message-v1", name: "기존 알림 형식" }]
+                      : []),
                 ]}
                 onChange={(v) => {
                   if (v)
@@ -107,7 +120,7 @@ export function SourceMappingsScreen({
               <Field
                 label="알림에 표시된 계좌 끝 3~4자리 (선택)"
                 value={d.accountSuffix ?? ""}
-                editable={!locked}
+                editable={!locked && !retired}
                 keyboardType="number-pad"
                 maxLength={4}
                 onChangeText={(value) =>
@@ -118,11 +131,11 @@ export function SourceMappingsScreen({
               <ChoiceField
                 label="가계부 계좌"
                 value={d.accountId || null}
-                disabled={locked}
+                disabled={locked || retired}
                 options={[
                   { id: null, name: "선택해 주세요" },
                   ...accounts
-                    .filter((a) => a.archivedAt === null)
+                    .filter((a) => a.archivedAt === null || (retired && a.id === d.accountId))
                     .map((a) => ({ id: a.id, name: a.name })),
                 ]}
                 onChange={(id) => model.edit({ accountId: id ?? "" })}
@@ -133,14 +146,14 @@ export function SourceMappingsScreen({
                 <Text style={common.body}>이 연결 사용</Text>
                 <Switch
                   accessibilityLabel="이 연결 사용"
-                  disabled={locked}
+                  disabled={locked || (retired && !d.enabled)}
                   value={d.enabled}
                   onValueChange={(enabled) => model.edit({ enabled })}
                 />
               </View>
               <Action
                 label={state.saving ? "저장 중…" : "연결 저장"}
-                disabled={locked || !!error}
+                disabled={!canSave}
                 action={() => {
                   void model.save();
                 }}
