@@ -9,6 +9,7 @@ import {
 } from "./source-mappings.js";
 
 const Generation = z.number().int().min(1).max(2_147_483_647);
+const PositiveKrw = z.number().int().min(1).max(999_999_999_999);
 
 /** Only direct bank packages can be armed in the isolated Android pilot. */
 export const BankPilotSourceSchema = z.enum([
@@ -45,7 +46,8 @@ export const NotificationIngestionInputSchema = z
     ]),
     parserVersion: NotificationParserSchema,
     type: z.enum(["income", "expense"]),
-    amountKrw: z.number().int().min(1).max(999_999_999_999),
+    amountKrw: PositiveKrw,
+    feeKrw: PositiveKrw.optional(),
     counterpartyName: z
       .string()
       .min(1)
@@ -86,6 +88,12 @@ export const NotificationIngestionInputSchema = z
       path: ["paymentInstrument"],
       message: "NOTIFICATION_PAYMENT_INSTRUMENT_SOURCE_MISMATCH",
     },
+  )
+  .refine(
+    ({ feeKrw, sourceApp, parserVersion }) =>
+      feeKrw === undefined ||
+      (sourceApp === "com.android.shell" && parserVersion === "financial-message-v1"),
+    { path: ["feeKrw"], message: "NOTIFICATION_FEE_SYNTHETIC_ONLY" },
   );
 export type NotificationIngestionInput = z.infer<
   typeof NotificationIngestionInputSchema

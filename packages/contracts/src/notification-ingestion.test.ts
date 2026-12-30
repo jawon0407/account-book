@@ -171,4 +171,25 @@ describe("minimal notification ingestion contract", () => {
         .success,
     ).toBe(false);
   });
+
+  describe("explicit synthetic fees", () => {
+    const shell = { ...value, sourceApp: "com.android.shell", parserVersion: "financial-message-v1" };
+
+    it.each(["income", "expense"])("preserves the primary and fee amounts for %s", (type) => {
+      expect(SyntheticNotificationIngestionInputSchema.safeParse({
+        ...shell, type, feeKrw: 370,
+      })).toMatchObject({ success: true, data: { amountKrw: 20_000, feeKrw: 370 } });
+    });
+
+    it.each([0, -1, 1.25, "370", null, 1_000_000_000_000])("rejects invalid fee %j", (feeKrw) => {
+      expect(NotificationIngestionInputSchema.safeParse({ ...shell, feeKrw }).success).toBe(false);
+    });
+
+    it.each([value, { ...value, parserVersion: shell.parserVersion }, { ...shell, parserVersion: "kb-v1" }])(
+      "does not authorize fees outside the explicit shell format",
+      (event) => {
+        expect(NotificationIngestionInputSchema.safeParse({ ...event, feeKrw: 370 }).success).toBe(false);
+      },
+    );
+  });
 });

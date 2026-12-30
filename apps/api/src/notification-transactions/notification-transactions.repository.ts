@@ -18,7 +18,7 @@ import {
   cashMatchKey,
   matchNotification,
 } from "./notification-matching.js";
-import { insertNotificationLedger } from "./notification-ledger.js";
+import { insertNotificationFee, insertNotificationLedger } from "./notification-ledger.js";
 import { NotificationProposalSchema } from "@account-book/contracts";
 
 type PilotIdentity = Readonly<{
@@ -50,6 +50,7 @@ export class NotificationTransactionsRepository {
     private readonly policy?: LivePilotPolicy | PilotIdentity | Readonly<{
       userId: string;
       sourceApp: "com.android.shell";
+      feeDatabase?: "account_book_core_test" | "account_book_consent_test" | undefined;
     }>,
   ) {}
 
@@ -185,6 +186,8 @@ export class NotificationTransactionsRepository {
     if (pilot && (pilot.parserVersion !== raw.parserVersion ||
       raw.paymentInstrument !== undefined || pilot.remaining() <= 0))
       throw unavailable();
+    const feeDatabase = policy && "feeDatabase" in policy ? policy.feeDatabase : undefined;
+    if (raw.feeKrw !== undefined && feeDatabase === undefined) throw unavailable();
     const value = input(NotificationIngestionInputSchema, raw),
       eventId = value.eventId.toLowerCase();
     // 동의/기기 버전은 현재 권한이다. 재동의한 정상 재조회에서 의미 fingerprint를 바꾸지 않는다.
@@ -195,6 +198,7 @@ export class NotificationTransactionsRepository {
           parserVersion: value.parserVersion,
           type: value.type,
           amountKrw: value.amountKrw,
+          ...(value.feeKrw !== undefined ? { feeKrw: value.feeKrw } : {}),
           counterpartyName: value.counterpartyName,
           receivedAt: value.receivedAt,
           transactionTime: value.transactionTime ?? null,
@@ -212,6 +216,17 @@ export class NotificationTransactionsRepository {
       value.collectorVersion,
       value.consentVersion,
       async (client) => {
+        if (value.feeKrw !== undefined) {
+          const actual = await client.query<{ allowed: boolean }>(
+            `select current_database()=$1 and inet_server_addr()='127.0.0.1'::inet
+              and exists (
+                select 1 from app_private.synthetic_notification_fee_fixture
+                where singleton and database_name=current_database() and purpose='notification-fee-disposable-v1'
+              ) as allowed`,
+            [feeDatabase],
+          );
+          if (actual.rows[0]?.allowed !== true) throw unavailable();
+        }
         await client.query(
           "select pg_advisory_xact_lock(hashtextextended($1,0))",
           [`${userId}:notification-ingestion`],
@@ -296,10 +311,15 @@ export class NotificationTransactionsRepository {
               time.ledgerTimeZone,
             ],
           );
+        // A fee belongs only to a newly stored original, never to a matched or unresolved notification.
+        const feeTransactionId = status === "stored" && transactionId && value.feeKrw !== undefined
+          ? await insertNotificationFee(client, userId, transactionId, value.feeKrw)
+          : null;
+        if (feeTransactionId !== null) await this.checkAuthority(client, sessionId, value);
         const saved = await client.query(
           `insert into finance.notification_receipts
-        (user_id,event_id,transaction_id,request_fingerprint,source_app,parser_version,received_at,time_needs_review,status,collector_session,match_key,evidence_at,account_id,run_id,elapsed_ms,hint3,hint4,payment_instrument)
-        values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) returning *`,
+        (user_id,event_id,transaction_id,request_fingerprint,source_app,parser_version,received_at,time_needs_review,status,collector_session,match_key,evidence_at,account_id,run_id,elapsed_ms,hint3,hint4,payment_instrument${feeTransactionId === null ? "" : ",fee_transaction_id"})
+        values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18${feeTransactionId === null ? "" : ",$19"}) returning *`,
           [
             userId,
             eventId,
@@ -319,6 +339,7 @@ export class NotificationTransactionsRepository {
             hints.hint3,
             hints.hint4,
             value.paymentInstrument ?? null,
+            ...(feeTransactionId === null ? [] : [feeTransactionId]),
           ],
         );
         if (status === "review")

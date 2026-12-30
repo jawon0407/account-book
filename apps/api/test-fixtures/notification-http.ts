@@ -56,6 +56,8 @@ export async function notificationHttpFixture(
           NODE_ENV: "development",
           NOTIFICATION_INGESTION_MODE: "synthetic",
           NOTIFICATION_TEST_USER_ID: userId,
+          API_HOST: "127.0.0.1",
+          API_DATABASE_URL: pool.options.connectionString,
         }),
     )
     .compile();

@@ -1,5 +1,11 @@
 # Database Migrations
 
+### 20261222114000_synthetic_notification_fee — 폐기용 환경 확인
+
+- 기존 알림과 원거래는 수정하지 않는다. `fee_transaction_id`는 명시된 수수료의 별도 지출에만 쓰는 선택적 소유자 연결이다.
+- `feeKrw`는 개발용 합성 모드, 지정 회원·유효 수집 세션, `com.android.shell`의 `financial-message-v1`, 실제 폐기용 loopback DB와 전용 표식이 모두 맞아야 저장된다. 표식은 `tests/database/support/synthetic-notification-fee-fixture.sql`이 시험 DB에만 설치한다. 운영·실알림 판독은 이 이관으로 열리지 않는다.
+- 폐기용 DB에서 원거래와 수수료가 함께 commit/rollback되는지, 동일 접수 재전달은 추가 저장 없이 같은 응답을 반환하는지 확인한다. 수수료 링크는 공개 접수 응답에 넣지 않는다.
+
 Store ordered PostgreSQL schema, constraint, index, role, and RLS migrations here. Every migration requires rollback analysis, backup verification, and user-isolation tests before release.
 
 ### 20261214011500_notification_payment_instrument — 배포 전 점검

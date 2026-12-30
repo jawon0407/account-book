@@ -13,6 +13,25 @@ const bankParsers = {
   "viva.republica.toss": "toss-v1",
 } as const satisfies Record<BankPilotSource, NotificationIngestionInput["parserVersion"]>;
 
+/** Fee trials may only target the disposable PostgreSQL fixtures. */
+function localFeeDatabase(environment: NodeJS.ProcessEnv) {
+  if (environment.API_HOST !== "127.0.0.1" || !environment.API_DATABASE_URL) return undefined;
+  try {
+    const raw = environment.API_DATABASE_URL;
+    const url = new URL(raw);
+    if (
+      url.protocol !== "postgresql:" || url.hostname !== "127.0.0.1" ||
+      url.port !== "5432" || !url.username || !url.password ||
+      url.href !== raw || raw.includes("?") || raw.includes("#")
+    ) return undefined;
+    if (url.pathname === "/account_book_core_test") return "account_book_core_test";
+    if (url.pathname === "/account_book_consent_test") return "account_book_consent_test";
+  } catch {
+    // A malformed target cannot enable fee trials.
+  }
+  return undefined;
+}
+
 /** 개발 환경·명시적 모드·지정 회원을 모두 요구한다. 운영은 차단하고 실제 출처 시험은 별도 live-pilot만 허용한다. */
 export function syntheticNotificationRepository(
   database: UserDatabase,
@@ -55,5 +74,6 @@ export function syntheticNotificationRepository(
   return new NotificationTransactionsRepository(database, true, {
     userId: user.data.toLowerCase(),
     sourceApp: "com.android.shell",
+    feeDatabase: localFeeDatabase(environment),
   });
 }

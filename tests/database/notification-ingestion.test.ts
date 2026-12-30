@@ -143,12 +143,22 @@ describe("notification receipt storage isolation", () => {
       "hint3",
       "hint4",
       "payment_instrument",
+      "fee_transaction_id",
     ]);
-    const instrument = await db.admin.query(
+    for (const column of ["payment_instrument", "fee_transaction_id"]) {
+      const privileges = await db.admin.query(
+        `select
+          has_column_privilege('app_api','finance.notification_receipts',$1::text,'INSERT') as can_insert,
+          has_column_privilege('app_api','finance.notification_receipts',$1::text,'UPDATE') as can_update`,
+        [column],
+      );
+      expect(privileges.rows[0]).toEqual({ can_insert: true, can_update: false });
+    }
+    const markerPrivileges = await db.admin.query(
       `select
-        has_column_privilege('app_api','finance.notification_receipts','payment_instrument','INSERT') as can_insert,
-        has_column_privilege('app_api','finance.notification_receipts','payment_instrument','UPDATE') as can_update`,
+        has_table_privilege('app_api','app_private.synthetic_notification_fee_fixture','SELECT') as can_read,
+        has_table_privilege('app_api','app_private.synthetic_notification_fee_fixture','INSERT,UPDATE,DELETE') as can_write`,
     );
-    expect(instrument.rows[0]).toEqual({ can_insert: true, can_update: false });
+    expect(markerPrivileges.rows[0]).toEqual({ can_read: true, can_write: false });
   });
 });
