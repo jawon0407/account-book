@@ -332,8 +332,21 @@ class BackgroundNotificationEngine(
             }
             return
           }
-          if (!transport.verify(value, canCommit) || !canCommit()) {
-            synchronized(this) { if (current()) stop("authority_unavailable") }
+          // The body was already read, but no transaction POST has been attempted.
+          val revalidated = try {
+            transport.verify(value, canCommit)
+          } catch (expired: BackgroundAuthenticationExpired) {
+            throw expired
+          } catch (_: Exception) {
+            false
+          }
+          if (!revalidated || !canCommit()) {
+            synchronized(this) {
+              if (current()) {
+                stage = "parsed"
+                stop("authority_unavailable_after_read")
+              }
+            }
             return
           }
           deliver(verified, canCommit)
