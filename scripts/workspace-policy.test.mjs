@@ -77,8 +77,9 @@ const expectedWorkspaceOverrides = {
   "ws@>=8.0.0 <8.23.0": "8.23.0",
   "source-map-js@1.2.1": "1.2.2",
   "undici@>=7.0.0 <7.30.1": "7.30.1",
-  "node-forge@<=1.4.0": "1.4.1",
-  "vite@>=8.0.0 <8.1.6": "8.1.6",
+  "node-forge@<1.5.0": "1.5.0",
+  "vite@>=8.0.0 <8.1.7": "8.1.7",
+  "parse5@>=8.0.0 <8.1.1": "8.1.1",
   "brace-expansion@5.0.9": "5.0.12",
   "nanoid@3.3.16": "3.3.18",
   "find-my-way@9.6.0": "9.7.0",
@@ -465,8 +466,10 @@ test("development tools exclude audited vulnerable dependency resolutions", () =
       "audited vulnerable brace-expansion must be absent",
     );
     for (const [name, patched, vulnerable] of [
-      ["node-forge", /^ {2}node-forge@1\.4\.1:/mu, /^ {2}node-forge@1\.4\.0:/mu],
-      ["vite", /^ {2}vite@8\.1\.6[(:]/mu, /^ {2}vite@8\.1\.5[(:]/mu],
+      ["node-forge", /^ {2}node-forge@1\.5\.0:/mu, /^ {2}node-forge@(?:0\.\d+\.\d+|1\.[0-4]\.\d+):/mu],
+      ["vite", /^ {2}vite@8\.1\.7[(:]/mu, /^ {2}vite@8\.(?:0\.\d+|1\.[0-6])[(:]/mu],
+      ["rolldown", /^ {2}rolldown@1\.1\.8:/mu, /^ {2}rolldown@1\.1\.[0-6]:/mu],
+      ["parse5", /^ {2}parse5@8\.1\.1:/mu, /^ {2}parse5@8\.(?:0\.\d+|1\.0):/mu],
       ["vitest", /^ {2}vitest@4\.1\.12[(:]/mu, /^ {2}vitest@4\.1\.11[(:]/mu],
     ]) {
       assert.match(section, patched, `patched ${name} must exist`);
