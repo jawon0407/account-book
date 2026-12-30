@@ -279,12 +279,13 @@ export class NotificationTransactionsRepository {
                 proposal,
                 value.sourceApp,
               ));
-        // 자동 생성 후 사용자가 한 번도 수정하지 않은 추정 시각만 본문 시각으로 보완한다.
-        if (match.automatic && time.source === "notification")
+        // 미수정 추정값만 보완한다. 본문 시각이 없으면 서버 도착 순서와 무관하게 최초 기기 수신을 쓴다.
+        if (match.automatic)
           await client.query(
             `update finance.transaction_history
           set occurred_on=$3,occurred_at=$4,time_precision=$5,time_source=$6,source_time_zone=$7,ledger_time_zone=$8
-          where user_id=$1 and id=$2 and version=1 and time_source='device_received'`,
+          where user_id=$1 and id=$2 and version=1 and deleted_at is null and time_source='device_received'
+            and ($6::text='notification' or ($6::text='device_received' and $4::timestamptz<occurred_at))`,
             [
               userId,
               match.automatic,

@@ -417,6 +417,103 @@ it.each([
   },
 );
 
+// Two device timestamps straddle midnight in the owner's ledger, not the server's time zone.
+const octoberReceipt = "2026-10-31T14:59:59.500Z";
+const kbEvidence = {
+  occurredAt: "2026-10-31T14:58:00.000Z",
+  precision: "minute",
+  sourceTimeZone: "Asia/Seoul",
+} as const;
+function kbTossPair(delayMs: number, bodyTime = false) {
+  const runId = randomUUID();
+  const kb: NotificationIngestionInput = {
+    eventId: randomUUID(),
+    collectorVersion: 1,
+    consentVersion: 1,
+    sourceApp: "com.kbstar.kbbank",
+    parserVersion: "kb-v1",
+    type: "expense",
+    paymentInstrument: "kb-check-card",
+    amountKrw: 5_000,
+    counterpartyName: "모의상점",
+    receivedAt: octoberReceipt,
+    arrival: { runId, elapsedMs: 10_000 },
+    ...(bodyTime ? { transactionTime: kbEvidence } : {}),
+  };
+  const toss: NotificationIngestionInput = {
+    ...kb,
+    eventId: randomUUID(),
+    sourceApp: "viva.republica.toss",
+    parserVersion: "toss-v1",
+    transactionTime: undefined,
+    receivedAt: new Date(Date.parse(octoberReceipt) + delayMs).toISOString(),
+    arrival: { runId, elapsedMs: 10_000 + delayMs },
+  };
+  return { kb, toss };
+}
+
+it.each([
+  { tossFirst: false, bodyTime: false },
+  { tossFirst: true, bodyTime: false },
+  { tossFirst: false, bodyTime: true },
+  { tossFirst: true, bodyTime: true },
+])("KB/Toss: preserves the October debit (Toss first=$tossFirst, body=$bodyTime)", async ({ tossFirst, bodyTime }) => {
+  const { user, send } = await setupEmptyLedger();
+  const { kb, toss } = kbTossPair(5_000, bodyTime);
+  const [first, second] = tossFirst ? [toss, kb] : [kb, toss];
+  const stored = await send(first);
+  const linked = await send(second);
+  expect(linked).toMatchObject({ status: "linked", transactionId: stored.transactionId });
+  expect(await send(second)).toEqual(linked);
+  expect(await snapshot(user)).toEqual({
+    count: 1, amount: 5_000, receipts: ["linked", "stored"], candidates: ["same"],
+  });
+  const ledger = new TransactionsRepository(new UserDatabase(pool));
+  const rows = await ledger.list(user, { from: "2026-10-31", to: "2026-11-01" });
+  expect(rows.items).toMatchObject([{
+    id: stored.transactionId,
+    time: {
+      occurredOn: "2026-10-31",
+      occurredAt: bodyTime ? kbEvidence.occurredAt : octoberReceipt,
+      precision: bodyTime ? "minute" : "millisecond",
+      source: bodyTime ? "notification" : "device_received",
+      sourceTimeZone: bodyTime ? "Asia/Seoul" : null,
+      ledgerTimeZone: "Asia/Seoul",
+    },
+  }]);
+});
+
+it.each([
+  { delay: 5_001, tossFirst: false, review: true },
+  { delay: 5_001, tossFirst: true, review: true },
+  { delay: 86_400_000, tossFirst: true, review: true },
+  { delay: 86_400_001, tossFirst: true, review: false },
+])("KB/Toss: review window without auto-link at $delay ms (Toss first=$tossFirst)", async ({ delay, tossFirst, review }) => {
+  const { user, send } = await setupEmptyLedger();
+  const { kb, toss } = kbTossPair(delay);
+  await send(tossFirst ? toss : kb);
+  const second = await send(tossFirst ? kb : toss);
+  expect(second.status ?? "stored").toBe(review ? "review" : "stored");
+  expect(await snapshot(user)).toEqual({
+    count: review ? 1 : 2, amount: review ? 5_000 : 10_000,
+    receipts: [review ? "review" : "stored", "stored"], candidates: review ? ["pending"] : [],
+  });
+});
+
+it("KB/Toss: never overwrites a user-confirmed time on delayed delivery", async () => {
+  const { user, send } = await setupEmptyLedger();
+  const { kb, toss } = kbTossPair(1_000, true);
+  const stored = await send(toss);
+  const ledger = new TransactionsRepository(new UserDatabase(pool));
+  const edited = await ledger.update(user, stored.transactionId!, {
+    expectedVersion: 1, time: { ...kbEvidence, occurredAt: "2026-10-31T15:01:00.000Z" },
+  });
+  expect(edited.time).toMatchObject({ source: "user", occurredAt: "2026-10-31T15:01:00.000Z" });
+  expect(await send(kb)).toMatchObject({ status: "review", transactionId: null });
+  const rows = await ledger.list(user, { from: "2026-10-31", to: "2026-11-01" });
+  expect(rows.items).toEqual([edited]);
+});
+
 it("counts only confirmed unique receipts in the same account ledger and category summary", async () => {
   const { user, send } = await setupEmptyLedger();
   const runId = randomUUID();
