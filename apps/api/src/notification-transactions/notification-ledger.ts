@@ -2,6 +2,49 @@ import type { NotificationProposal } from "@account-book/contracts";
 import type { DbClient } from "../core/user-database.js";
 import { unavailable } from "../core/core-error.js";
 import { resolveClassification } from "../classification-rules/classification-rules.repository.js";
+import { hasLedgerLink } from "../ledger-relations/relation-input.js";
+
+/** Updates a just-linked, locked original once. Related rows keep their existing account. */
+export async function enrichLinkedNotification(
+  client: DbClient,
+  userId: string,
+  transactionId: string,
+  time: NotificationProposal["time"],
+  matchedBankAccount: string | null,
+) {
+  const accountId =
+    matchedBankAccount && !(await hasLedgerLink(client, userId, [transactionId]))
+      ? matchedBankAccount
+      : null;
+  const updated = await client.query<{ fill_account: boolean; account_resolution: string | null }>(
+    `with changes as (
+      select id,
+        account_id is null and account_resolution='no_match' and $9::uuid is not null as fill_account,
+        time_source='device_received' and ($6::text='notification' or
+          ($6::text='device_received' and $4::timestamptz<occurred_at)) as improve_time
+      from finance.transaction_history
+      where user_id=$1 and id=$2 and version=1 and deleted_at is null
+    )
+    update finance.transaction_history t set
+      account_id=case when c.fill_account then $9::uuid else t.account_id end,
+      occurred_on=case when c.improve_time then $3::date else t.occurred_on end,
+      occurred_at=case when c.improve_time then $4::timestamptz else t.occurred_at end,
+      time_precision=case when c.improve_time then $5 else t.time_precision end,
+      time_source=case when c.improve_time then $6 else t.time_source end,
+      source_time_zone=case when c.improve_time then $7 else t.source_time_zone end,
+      ledger_time_zone=case when c.improve_time then $8 else t.ledger_time_zone end
+    from changes c where t.user_id=$1 and t.id=c.id and t.version=1
+      and (c.fill_account or c.improve_time)
+    returning c.fill_account,t.account_resolution`,
+    [
+      userId, transactionId, time.occurredOn, time.occurredAt, time.precision,
+      time.source, time.sourceTimeZone, time.ledgerTimeZone, accountId,
+    ],
+  );
+  // A deployment missing the trigger must not keep an account without its verified reason.
+  if (updated.rows.some(row => row.fill_account && row.account_resolution !== "matched"))
+    throw unavailable();
+}
 /** 판독 거래/확정된 별개 후보만 삽입한다. 이미 존재하는 사용자 거래는 수정하지 않는다. */
 export async function insertNotificationLedger(
   client: DbClient,

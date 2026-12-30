@@ -13,11 +13,13 @@ import { NotificationTransactionsRepository } from "../../apps/api/src/notificat
 import { NotificationReviewsRepository } from "../../apps/api/src/notification-transactions/notification-reviews.repository.js";
 import { LedgerSummaryRepository } from "../../apps/api/src/transactions/ledger-summary.repository.js";
 import { TransactionsRepository } from "../../apps/api/src/transactions/transactions.repository.js";
+import { SourceMappingsRepository } from "../../apps/api/src/source-mappings/source-mappings.repository.js";
+import { LedgerRelationsRepository } from "../../apps/api/src/ledger-relations/ledger-relations.repository.js";
 import {
   changeCollector,
   seedCollectorSession,
 } from "./support/collector-fixtures.js";
-import { seedUser } from "./support/core-fixtures.js";
+import { seedAccount, seedUser } from "./support/core-fixtures.js";
 import {
   changeConsent,
   CONSENT_URL,
@@ -96,20 +98,22 @@ async function setupEmptyLedger() {
   });
   const before = await snapshot(user);
   expect(before).toEqual({ count: 0, amount: 0, receipts: [], candidates: [] });
+  const request = (body: NotificationIngestionInput) => http.client.request({
+    method: "POST",
+    scope: "notification:write",
+    target: "/v1/notification-transactions",
+    contentType: "application/json",
+    clientChannel: "android",
+    userId: user,
+    sessionId: sid,
+    body: Buffer.from(JSON.stringify(body)),
+  });
   return {
     user,
     before,
+    request,
     send: async (body: NotificationIngestionInput) => {
-      const response = await http.client.request({
-        method: "POST",
-        scope: "notification:write",
-        target: "/v1/notification-transactions",
-        contentType: "application/json",
-        clientChannel: "android",
-        userId: user,
-        sessionId: sid,
-        body: Buffer.from(JSON.stringify(body)),
-      });
+      const response = await request(body);
       expect(response.status).toBe(201);
       return NotificationReceiptSchema.parse(await response.json());
     },
@@ -512,6 +516,192 @@ it("KB/Toss: never overwrites a user-confirmed time on delayed delivery", async 
   expect(await send(kb)).toMatchObject({ status: "review", transactionId: null });
   const rows = await ledger.list(user, { from: "2026-10-31", to: "2026-11-01" });
   expect(rows.items).toEqual([edited]);
+});
+
+async function mapBankAccount(user: string, accountId: string, source: "kb" | "toss" = "kb") {
+  return new SourceMappingsRepository(new UserDatabase(pool)).save(user, {
+    id: randomUUID(), expectedVersion: 0, enabled: true, accountId, accountSuffix: null,
+    sourceApp: source === "kb" ? "com.kbstar.kbbank" : "viva.republica.toss",
+    parserVersion: source === "kb" ? "kb-v1" : "toss-v1",
+  });
+}
+
+it.each([false, true])("fills the missing account and corrects the month just once (original bank time=%s)", async (bodyTime) => {
+  const { user, send } = await setupEmptyLedger();
+  const accountId = await seedAccount(db.admin, user);
+  await mapBankAccount(user, accountId);
+  const { kb, toss } = kbTossPair(1_000, bodyTime);
+  const first = await send(toss);
+  const database = new UserDatabase(pool);
+  const ledger = new TransactionsRepository(database);
+  const range = { from: "2026-10-31", to: "2026-11-01" };
+  expect((await ledger.list(user, range)).items).toMatchObject([{
+    id: first.transactionId, accountId: null, accountResolution: "no_match", version: 1,
+    time: { occurredOn: "2026-11-01" },
+  }]);
+  const late = await send(kb);
+  expect(late).toMatchObject({ status: "linked", transactionId: first.transactionId });
+  expect(await send(kb)).toEqual(late);
+  expect(await send(toss)).toEqual(first);
+  expect((await ledger.list(user, { ...range, accountId })).items).toMatchObject([{
+    id: first.transactionId, accountId, accountResolution: "matched", version: 2,
+    amountKrw: 5_000, time: { occurredOn: "2026-10-31", occurredAt: bodyTime ? kbEvidence.occurredAt : octoberReceipt },
+  }]);
+  expect((await ledger.list(user, { ...range, review: "unassigned_account" })).items).toEqual([]);
+  expect(await snapshot(user)).toEqual({
+    count: 1, amount: 5_000, receipts: ["linked", "stored"], candidates: ["same"],
+  });
+  const report = await new LedgerSummaryRepository(database).get(user, {
+    from: "2026-10-31", to: "2026-10-31", groupBy: "account",
+  });
+  expect(report.buckets).toMatchObject([{ key: accountId, totals: { count: 1, expenseKrw: 5_000, incomeKrw: 0 } }]);
+});
+
+it.each(["missing mapping", "two mappings", "archived mapping", "another owner's mapping"] as const)(
+  "does not guess a missing account when KB has %s", async (setup) => {
+    const { user, send } = await setupEmptyLedger();
+    if (setup === "another owner's mapping") {
+      const other = await seedUser(db.admin);
+      await mapBankAccount(other, await seedAccount(db.admin, other));
+    } else if (setup === "archived mapping" || setup === "two mappings") {
+      const accountId = await seedAccount(db.admin, user);
+      await mapBankAccount(user, accountId);
+      if (setup === "archived mapping")
+        await db.admin.query("update finance.accounts set archived_at=clock_timestamp() where id=$1 and user_id=$2", [accountId, user]);
+      else await mapBankAccount(user, await seedAccount(db.admin, user));
+    }
+    const { kb, toss } = kbTossPair(1_000);
+    const first = await send(toss);
+    expect(await send(kb)).toMatchObject({ status: "linked", transactionId: first.transactionId });
+    const ledger = new TransactionsRepository(new UserDatabase(pool));
+    expect((await ledger.list(user, { review: "unassigned_account" })).items).toMatchObject([{
+      id: first.transactionId, accountId: null, accountResolution: "no_match",
+    }]);
+  },
+);
+
+it("keeps a Toss mapping from changing a bank-first receipt", async () => {
+  const { user, send } = await setupEmptyLedger();
+  await mapBankAccount(user, await seedAccount(db.admin, user), "toss");
+  const { kb, toss } = kbTossPair(1_000);
+  const first = await send(kb);
+  expect(await send(toss)).toMatchObject({ status: "linked", transactionId: first.transactionId });
+  const ledger = new TransactionsRepository(new UserDatabase(pool));
+  expect((await ledger.list(user, { review: "unassigned_account" })).items).toMatchObject([{
+    id: first.transactionId, accountId: null, accountResolution: "no_match", version: 1,
+  }]);
+});
+
+it("leaves a manually assigned then cleared transaction unchanged when KB arrives", async () => {
+  const { user, send } = await setupEmptyLedger();
+  const accountId = await seedAccount(db.admin, user);
+  await mapBankAccount(user, accountId);
+  const { kb, toss } = kbTossPair(1_000, true);
+  const first = await send(toss);
+  const ledger = new TransactionsRepository(new UserDatabase(pool));
+  const assigned = await ledger.update(user, first.transactionId!, { expectedVersion: 1, accountId });
+  const cleared = await ledger.update(user, first.transactionId!, { expectedVersion: assigned.version, accountId: null });
+  expect(await send(kb)).toMatchObject({ status: "review", transactionId: null });
+  expect((await ledger.list(user, { review: "unassigned_account" })).items).toEqual([cleared]);
+});
+
+it("does not assign an account while the late KB receipt is only a review candidate", async () => {
+  const { user, send } = await setupEmptyLedger();
+  await mapBankAccount(user, await seedAccount(db.admin, user));
+  const { kb, toss } = kbTossPair(5_001);
+  const first = await send(toss);
+  expect(await send(kb)).toMatchObject({ status: "review", transactionId: null });
+  const ledger = new TransactionsRepository(new UserDatabase(pool));
+  expect((await ledger.list(user, { review: "unassigned_account" })).items).toMatchObject([{
+    id: first.transactionId, accountId: null, accountResolution: "no_match", version: 1,
+  }]);
+});
+
+it("fills the KB account even when the existing time is already correct", async () => {
+  const { user, send } = await setupEmptyLedger();
+  const accountId = await seedAccount(db.admin, user);
+  await mapBankAccount(user, accountId);
+  const { kb, toss } = kbTossPair(0);
+  const first = await send(toss);
+  expect(await send(kb)).toMatchObject({ status: "linked", transactionId: first.transactionId });
+  const ledger = new TransactionsRepository(new UserDatabase(pool));
+  expect((await ledger.list(user, { accountId })).items).toMatchObject([{
+    id: first.transactionId, accountId, accountResolution: "matched", version: 2,
+    time: { occurredAt: octoberReceipt },
+  }]);
+});
+
+it("rolls back an automatic link if the account-reason migration is not active", async () => {
+  const { user, request, send } = await setupEmptyLedger();
+  const accountId = await seedAccount(db.admin, user);
+  await mapBankAccount(user, accountId);
+  const { kb, toss } = kbTossPair(1_000);
+  await send(toss);
+  const ledger = new TransactionsRepository(new UserDatabase(pool));
+  const prior = await ledger.list(user, {});
+  await db.admin.query("alter table finance.transaction_history disable trigger resolve_linked_kb_notification_account");
+  try {
+    expect((await request(kb)).status).toBe(503);
+    expect(await ledger.list(user, {})).toEqual(prior);
+    expect(await snapshot(user)).toEqual({
+      count: 1, amount: 5_000, receipts: ["stored"], candidates: [],
+    });
+  } finally {
+    await db.admin.query("alter table finance.transaction_history enable trigger resolve_linked_kb_notification_account");
+  }
+});
+
+it("links the late receipt without changing the account of a purchase member", async () => {
+  const { user, send } = await setupEmptyLedger();
+  await mapBankAccount(user, await seedAccount(db.admin, user));
+  const { kb, toss } = kbTossPair(1_000);
+  const first = await send(toss);
+  const database = new UserDatabase(pool);
+  const relations = new LedgerRelationsRepository(database);
+  const group = await relations.createPurchase(user, {
+    title: "모의 구매", transactions: [{ id: first.transactionId!, expectedVersion: 1 }],
+    allocations: [], excessCompensationConfirmed: false,
+  });
+  expect(await send(kb)).toMatchObject({ status: "linked", transactionId: first.transactionId });
+  expect((await new TransactionsRepository(database).list(user, { review: "unassigned_account" })).items)
+    .toMatchObject([{ id: first.transactionId, accountId: null, accountResolution: "no_match", version: 2 }]);
+  expect((await relations.getPurchase(user, group.id)).transactions).toMatchObject([{ id: first.transactionId }]);
+});
+
+it("does not upgrade the evidence on a direct manual edit or grant direct reason updates", async () => {
+  const { user, send } = await setupEmptyLedger();
+  const accountId = await seedAccount(db.admin, user);
+  await mapBankAccount(user, accountId);
+  const first = await send(kbTossPair(1_000).toss);
+  await expect(withConsentClient(user, async (client) => {
+    await client.query("update finance.transaction_history set account_resolution='matched' where id=$1", [first.transactionId]);
+  })).rejects.toMatchObject({ code: "42501" });
+  const ledger = new TransactionsRepository(new UserDatabase(pool));
+  expect(await ledger.update(user, first.transactionId!, { expectedVersion: 1, accountId })).toMatchObject({
+    id: first.transactionId, accountId, accountResolution: "no_match", version: 2,
+  });
+});
+
+it("does not use an already committed incomplete receipt as proof for a manual account edit", async () => {
+  const { user, send } = await setupEmptyLedger();
+  const accountId = await seedAccount(db.admin, user);
+  await mapBankAccount(user, accountId);
+  const { kb, toss } = kbTossPair(0);
+  const first = await send(toss);
+  // Model a stale pre-decision receipt already committed in a separate transaction.
+  await db.admin.query(
+    `insert into finance.notification_receipts
+      (user_id,event_id,transaction_id,request_fingerprint,source_app,parser_version,received_at,
+       time_needs_review,status,collector_session,match_key,account_id,payment_instrument)
+     select user_id,$3,transaction_id,request_fingerprint,'com.kbstar.kbbank','kb-v1',received_at,
+       time_needs_review,'linked',collector_session,match_key,$4,payment_instrument
+     from finance.notification_receipts where user_id=$1 and event_id=$2`,
+    [user, toss.eventId, kb.eventId, accountId],
+  );
+  const ledger = new TransactionsRepository(new UserDatabase(pool));
+  expect(await ledger.update(user, first.transactionId!, { expectedVersion: 1, accountId })).toMatchObject({
+    id: first.transactionId, accountId, accountResolution: "no_match", version: 2,
+  });
 });
 
 it("counts only confirmed unique receipts in the same account ledger and category summary", async () => {

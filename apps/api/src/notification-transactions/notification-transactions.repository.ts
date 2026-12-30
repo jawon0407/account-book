@@ -18,7 +18,8 @@ import {
   cashMatchKey,
   matchNotification,
 } from "./notification-matching.js";
-import { insertNotificationFee, insertNotificationLedger } from "./notification-ledger.js";
+import { enrichLinkedNotification, insertNotificationFee, insertNotificationLedger } from "./notification-ledger.js";
+import { lockOwner } from "../ledger-relations/relation-input.js";
 import { NotificationProposalSchema } from "@account-book/contracts";
 
 type PilotIdentity = Readonly<{
@@ -251,6 +252,10 @@ export class NotificationTransactionsRepository {
           const prior = await client.query("select 1 from finance.notification_receipts where user_id=$1 limit 1", [userId]);
           if (prior.rows.length !== 0) throw unavailable();
         }
+        const identifiedKbDebit = value.sourceApp === "com.kbstar.kbbank" &&
+          value.parserVersion === "kb-v1" && value.paymentInstrument === "kb-check-card";
+        // The same owner lock precedes mapping, manual edits and relation changes.
+        if (identifiedKbDebit) await lockOwner(client, userId);
         const time = await resolveNotificationTime(client, userId, value);
         const account = await resolveSourceAccount(
           client,
@@ -294,24 +299,6 @@ export class NotificationTransactionsRepository {
                 proposal,
                 value.sourceApp,
               ));
-        // 미수정 추정값만 보완한다. 본문 시각이 없으면 서버 도착 순서와 무관하게 최초 기기 수신을 쓴다.
-        if (match.automatic)
-          await client.query(
-            `update finance.transaction_history
-          set occurred_on=$3,occurred_at=$4,time_precision=$5,time_source=$6,source_time_zone=$7,ledger_time_zone=$8
-          where user_id=$1 and id=$2 and version=1 and deleted_at is null and time_source='device_received'
-            and ($6::text='notification' or ($6::text='device_received' and $4::timestamptz<occurred_at))`,
-            [
-              userId,
-              match.automatic,
-              time.occurredOn,
-              time.occurredAt,
-              time.precision,
-              time.source,
-              time.sourceTimeZone,
-              time.ledgerTimeZone,
-            ],
-          );
         // A fee belongs only to a newly stored original, never to a matched or unresolved notification.
         const feeTransactionId = status === "stored" && transactionId && value.feeKrw !== undefined
           ? await insertNotificationFee(client, userId, transactionId, value.feeKrw)
@@ -354,6 +341,12 @@ export class NotificationTransactionsRepository {
               match.possible,
             ],
           );
+        if (match.automatic) {
+          // The linked receipt is present, but a completed review decision is not yet visible.
+          // This lets the database distinguish this automatic update from a user's later edit.
+          await enrichLinkedNotification(client, userId, match.automatic, time,
+            identifiedKbDebit && account.reason === "matched" ? account.accountId : null);
+        }
         if (status === "linked")
           await client.query(
             "insert into finance.notification_review_candidates(user_id,id,collector_session,proposed,possible_ids,state) values($1,$2,$3,null,$4,'same')",

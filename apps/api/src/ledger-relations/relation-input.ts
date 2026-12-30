@@ -51,8 +51,8 @@ export function sameIds(left: readonly string[], right: readonly string[]) {
     [...left].sort().every((id, index) => id === [...right].sort()[index])
   );
 }
-/** @param client User connection. @param userId Owner. @param ids Candidate members. @param allowedGroup Existing group being replaced. Reject overlapping semantics, including reserved trash members. */
-export async function assertUnlinked(
+/** Includes live transfer links and reserved purchase members, including recoverable trash. */
+export async function hasLedgerLink(
   client: DbClient,
   userId: string,
   ids: string[],
@@ -63,7 +63,16 @@ export async function assertUnlinked(
     union all select 1 from finance.purchase_group_members where user_id=$1 and transaction_id=any($2::uuid[]) and ($3::uuid is null or purchase_group_id<>$3) limit 1`,
     [userId, ids, allowedGroup ?? null],
   );
-  if (result.rowCount) throw conflict();
+  return Boolean(result.rowCount);
+}
+/** @param client User connection. @param userId Owner. @param ids Candidate members. @param allowedGroup Existing group being replaced. Reject overlapping semantics, including reserved trash members. */
+export async function assertUnlinked(
+  client: DbClient,
+  userId: string,
+  ids: string[],
+  allowedGroup?: string,
+) {
+  if (await hasLedgerLink(client, userId, ids, allowedGroup)) throw conflict();
 }
 /** @param rows Transaction snapshots. @returns Expected-version list for scope comparisons. */
 export function versionsOf(rows: Transaction[]) {

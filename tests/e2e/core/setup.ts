@@ -23,6 +23,7 @@ export default async function setup(bank = false) {
       "20261104054904_notification_background_consent.sql",
       "20261111061658_native_entry_flows.sql",
       "20261214011500_notification_payment_instrument.sql",
+      "20261230150100_notification_linked_bank_account.sql",
     ]) {
       await database.admin.query(await readFile(new URL(`../../../supabase/migrations/${name}`, import.meta.url), "utf8"));
     }
