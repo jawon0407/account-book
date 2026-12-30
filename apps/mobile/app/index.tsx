@@ -90,7 +90,9 @@ function SessionContent({ manager, entry, state }: { manager: SessionManager; en
         androidNotificationAccess,
         androidBackgroundCapture
           ? new BackgroundRuntime(() => manager.notificationConsentScope(), manager, androidNotificationAccess, androidBackgroundCapture)
-          : new CollectionRuntime(() => manager.notificationConsentScope(), manager, androidNotificationAccess, androidCapture, manager),
+          : androidCapture
+            ? new CollectionRuntime(() => manager.notificationConsentScope(), manager, androidNotificationAccess, androidCapture, manager)
+            : undefined,
       ),
   );
   const [workspace] = useState(

@@ -28,7 +28,8 @@ export function CollectorScreen({
   onResidence: () => void;
   zone: string|null; manager:SessionManager;
 }) {
-  const { settings: model, access } = enrollment;
+  const { settings: model, access, capture } = enrollment;
+  const disclosure = captureDisclosure(capture);
   const flow = useSyncExternalStore(enrollment.subscribe, enrollment.snapshot);
   const state = useSyncExternalStore(model.subscribe, model.snapshot);
   const accessState = useSyncExternalStore(access.subscribe, access.snapshot);
@@ -99,8 +100,9 @@ export function CollectorScreen({
           알림 수집 설정
         </Text>
         <View style={styles.introduction}>
-          <Text style={styles.sectionTitle}>알림 판독 준비</Text>
-          <Text style={common.body}>{enrollment.capture?.background ? captureDisclosure(enrollment.capture).scope : COLLECTOR_PREPARATION}</Text>
+          <Text style={styles.sectionTitle}>{disclosure.available ? "알림 판독 준비" : "알림 판독 안내"}</Text>
+          <Text style={common.body}>{disclosure.available && !capture?.background
+            ? COLLECTOR_PREPARATION : disclosure.scope}</Text>
         </View>
         <View style={styles.section}>
           <Text style={common.secondary}>수집 기기 지정</Text>
@@ -109,7 +111,7 @@ export function CollectorScreen({
               <Text accessibilityRole="header" style={styles.sectionTitle}>
                 {copy.title}
               </Text>
-              <Text style={common.body}>{copy.body}</Text>
+              {disclosure.available ? <Text style={common.body}>{copy.body}</Text> : null}
             </>
           ) : (
             <Text style={common.body}>
@@ -139,7 +141,7 @@ export function CollectorScreen({
           ) : null}
           {state.phase === "ready" && state.value ? (
             <View style={styles.actions}>
-              {state.value.state !== "active_here" ? (
+              {disclosure.available && state.value.state !== "active_here" ? (
                 <Action
                   label={
                     state.value.state === "active_elsewhere"
@@ -167,8 +169,9 @@ export function CollectorScreen({
           </Text>
         ) : null}
         <Text style={common.secondary}>
-          기기를 바꾸거나 지정을 해제해도 이미 저장한 거래는 유지돼요. 판독 시작은
-          아래에서 별도로 선택해요.
+          {disclosure.available
+            ? "기기를 바꾸거나 지정을 해제해도 이미 저장한 거래는 유지돼요. 판독 시작은 아래에서 별도로 선택해요."
+            : "기기 지정을 해제해도 이미 저장한 거래는 유지돼요."}
         </Text>
         <NotificationAccessPanel model={access} enrollment={enrollment} />
         <View style={styles.section}>
@@ -177,7 +180,7 @@ export function CollectorScreen({
             consent={accessState.phase==="ready" && accessState.consent?.state==="granted"?accessState.consent.version:null}
             permission={accessState.permission}/>
         </View>
-        {enrollment.capture ? <CollectionRuntimePanel model={enrollment.capture} disabled={refreshing} onResidence={onResidence} /> : null}
+        {disclosure.available && capture ? <CollectionRuntimePanel model={capture} disabled={refreshing} onResidence={onResidence} /> : null}
       </ScrollView>
       <CollectorToast message={state.toast} />
     </View>

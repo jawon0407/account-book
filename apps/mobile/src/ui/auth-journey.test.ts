@@ -40,10 +40,14 @@ vi.mock("expo-status-bar", () => ({ StatusBar: () => null }));
 vi.mock("expo-crypto", () => ({
   randomUUID: () => "33333333-3333-4333-8333-333333333333",
 }));
-vi.mock("../platform/notification-access", () => ({
-  androidNotificationAccess: {},
-  androidCapture: null,
-  androidBackgroundCapture: null,
+const os = vi.hoisted(() => ({ accessGranted: false, notice: "" }));
+vi.mock("expo", () => ({
+  requireOptionalNativeModule: () => ({
+    backgroundCaptureEnabled: false,
+    syntheticCaptureOnly: false,
+    liveCaptureEnabled: false,
+    getStatus: async () => ({ available: true, accessGranted: os.accessGranted, listenerConnected: os.accessGranted }),
+  }),
 }));
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: ({ children }: { children?: ReactNode }) =>
@@ -91,7 +95,7 @@ vi.mock("react-native", async () => {
           "aria-label": accessibilityLabel,
           "aria-selected": accessibilityState?.selected,
         },
-        children,
+        typeof children === "function" ? (children as (s: { pressed: boolean }) => ReactNode)({ pressed: false }) : children,
       ),
     TextInput: (p: Props) =>
       e("input", {
@@ -107,7 +111,7 @@ vi.mock("react-native", async () => {
     Platform: { OS: "android" },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
     Keyboard: { dismiss() {} },
-    Alert: { alert() {} },
+    Alert: { alert(_title: string, message: string) { os.notice = message; } },
     AppState: {
       currentState: "active",
       addEventListener: (_: string, notify: (state: "active" | "background") => void) => {
@@ -134,7 +138,15 @@ const { createRoot } = createRequire(import.meta.url)("react-dom/client") as {
   createRoot(n: HTMLElement): { render(n: ReactNode): void; unmount(): void };
 };
 
-it.each([false,true])("shows only the brand during restoration, authenticates and opens four tabs; optional-profile eligibility: %s", async (eligible) => {
+it.each([
+  [false, "inactive", "not_granted", false],
+  [true, "active_here", "granted", false],
+  [false, "active_elsewhere", "withdrawn", true],
+] as const)("restores, signs in and opens four tabs with capture off: profile=%s, collector=%s, consent=%s, OS=%s", async (
+  eligible, collector, consent, accessGranted,
+) => {
+  os.accessGranted = accessGranted;
+  os.notice = "";
   deviceValues.clear();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div"),
@@ -188,6 +200,14 @@ it.each([false,true])("shows only the brand during restoration, authenticates an
       return { sessionToken: "A".repeat(43), session };
     },
     session: async () => session,
+    collector: {
+      read: async () => ({ state: collector, version: collector === "inactive" ? 0 : 1 }),
+      readConsent: async () => ({
+        state: consent,
+        version: consent === "not_granted" ? 0 : 1,
+        noticeVersion: "notification-background-v4",
+      }),
+    },
     transactions: list,
     ledger: {
       profile: async () => profile,
@@ -299,6 +319,26 @@ it.each([false,true])("shows only the brand during restoration, authenticates an
       expect(byLabel(tab)?.getAttribute("aria-selected")).toBe("true");
     }
     expect(byLabel("알림 설정")).toBeTruthy();
+    await act(async () => byLabel("알림 설정")!.click());
+    expect(host.textContent).toContain("알림 수집 설정");
+    expect(byLabel("판독 시작")).toBeUndefined();
+    expect(byLabel("알림 허용")).toBeUndefined();
+    expect(byLabel("이 기기 지정")).toBeUndefined();
+    expect(byLabel("이 기기로 변경")).toBeUndefined();
+    if (collector !== "inactive") expect(byLabel("기기 지정 해제")?.disabled).toBe(false);
+    if (consent === "granted") expect(byLabel("알림 거부")?.disabled).toBe(false);
+    if (accessGranted) {
+      expect(byLabel("권한 확인")?.disabled).toBe(false);
+      await act(async () => byLabel("권한 확인")!.click());
+      expect(os.notice).toContain("Android 알림 접근이 아직 켜져 있어요");
+      expect(os.notice).not.toContain("상태를 확인하지 못했어요");
+    }
+    expect(host.textContent).toContain("카드 결제일 알림");
+    await act(async () => byLabel("알림 접근 자세히 알아보기")!.click());
+    expect(host.textContent).toContain("알림 판독을 지원하지 않아요");
+    expect(host.textContent).not.toMatch(/판독 시작|가짜 시험 알림|합성 전용|시험 거래|이 기기 지정|이 기기로 변경/);
+    await act(async () => byLabel("알림 접근 안내 닫기")!.click());
+    await act(async () => byLabel("이전 화면으로 돌아가기")!.click());
     await act(async () => lifecycle.move("background"));
     expect(host.querySelector('[role="tab"]')).toBeNull();
     expect(host.textContent).not.toContain("모의 사용자");

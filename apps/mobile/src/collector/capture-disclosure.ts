@@ -8,6 +8,13 @@ export const bankPilotChoices = [
 export function captureDisclosure(mode?: CaptureMode) {
   const background = mode?.background === true;
   const live = background && mode?.syntheticOnly === false;
+  if (!live && mode?.syntheticOnly !== true) {
+    const scope = "이 버전은 알림 판독을 지원하지 않아요. 거래는 장부에 직접 기록해 주세요.";
+    const accessIntro = "다른 앱의 알림 내용을 읽거나 거래로 저장하지 않아요.";
+    const stop = "기존 동의는 철회할 수 있어요. Android 알림 접근은 휴대폰 설정에서 직접 꺼 주세요. 이미 저장한 거래는 유지돼요.";
+    return { available: false, scope, accessIntro, accessAppName: "Account Book Dev",
+      lifecycle: "", fields: "", memory: "", stop, choice: "", consent: scope, start: scope };
+  }
   const accessIntro = live
     ? "선택한 은행 앱 한 곳의 새 입출금만 시험해요. 문자·카카오톡은 처리하지 않아요."
     : "가짜 시험 알림만 판독해요. 실제 금융 알림은 서버에 저장하지 않아요.";
@@ -24,7 +31,7 @@ export function captureDisclosure(mode?: CaptureMode) {
     : "원문은 판독 후 버려요. 최신 미리보기와 최대 32건의 시험 전달 자료는 메모리에만 두며 중지할 때 지워요.";
   const stop = "새 알림마다 로그인·동의·대표 기기 권한을 서버에서 확인해요. 중지·철회·권한 해제·로그아웃은 새 처리를 막지만 이미 접수된 거래는 지우지 않아요. 저장 응답이 불확실하면 결과를 한 번 조회하고 중지해요. 자동 재전송하지 않으므로 장부를 먼저 확인하고 빠진 내역만 직접 작성해 주세요.";
   const choice = "동의 버전·시각·계정·설치 식별자를 서버에 보관해요. 동의는 선택 사항이며 거절해도 수기 장부를 사용할 수 있어요. 알림 허용만으로 대표 기기가 지정되거나 판독이 시작되지 않아요. 이전 동의는 새 동의로 자동 전환하지 않아요.";
-  return { scope, accessIntro, accessAppName, lifecycle, fields, memory, stop, choice,
+  return { available: true, scope, accessIntro, accessAppName, lifecycle, fields, memory, stop, choice,
     consent: [scope, lifecycle, fields, memory, stop, choice].join("\n\n"),
     start: [scope,lifecycle,stop].join("\n\n") };
 }
