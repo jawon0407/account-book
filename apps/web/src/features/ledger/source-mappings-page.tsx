@@ -1,7 +1,7 @@
 "use client";
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { SourceMappingSaveSchema, type SourceMappingSave, type Account } from "@account-book/contracts";
+import { SourceMappingSaveSchema, notificationMappingRestriction, type SourceMappingSave, type Account } from "@account-book/contracts";
 import { useLedgerApi, useLedgerUser } from "./session.js";
 import { coreKeys, resourceQuery } from "./query-options.js";
 import { Feedback, Loading } from "./feedback.js";
@@ -14,24 +14,32 @@ export function SourceMappingForm({ initial, accounts, onSave, onSaved, onClose,
 }>) {
   const [draft, setDraft] = useState(initial), [error, setError] = useState("");
   const change = useTransactionChange(onSaved, onPending), locked = change.pending || change.blocked;
+  const retired = initial.expectedVersion > 0 && !!notificationMappingRestriction(initial.sourceApp, initial.parserVersion);
   const patch = (value: Partial<SourceMappingSave>) => { setDraft(current => ({ ...current, ...value })); setError(""); };
   function submit(event: FormEvent) {
-    event.preventDefault(); if (locked) return;
+    event.preventDefault(); if (locked || (retired && (draft.enabled || !initial.enabled))) return;
     const parsed = SourceMappingSaveSchema.safeParse(draft);
-    if (!parsed.success) { setError("앱 패키지·판독 형식·끝 3~4자리·장부 계좌를 확인해 주세요."); return; }
+    if (!parsed.success) { setError(notificationMappingRestriction(draft.sourceApp, draft.parserVersion) ? "카카오톡·문자 알림은 연결할 수 없어요." : "앱 패키지·판독 형식·끝 3~4자리·장부 계좌를 확인해 주세요."); return; }
     void change.run(() => onSave(parsed.data));
   }
   return <form className={styles.form} aria-label="알림과 계좌 연결 편집" onSubmit={submit}>
+    {retired && <p className={styles.hint}>지원이 종료된 알림 연결이에요. 사용을 끌 수 있지만 다시 켤 수 없어요.</p>}
     <fieldset disabled={locked}>
-      <label>알림을 보낸 앱 패키지<input value={draft.sourceApp} maxLength={150} placeholder="com.kbstar.kbbank" onChange={e => patch({ sourceApp: e.target.value })} /></label>
-      <label>알림 판독 형식<select value={draft.parserVersion} onChange={e => patch({ parserVersion: e.target.value as SourceMappingSave["parserVersion"] })}><option value="kb-v1">KB 입출금</option><option value="kakao-v1">카카오뱅크 입출금</option><option value="toss-v1">토스 입출금</option><option value="financial-message-v1">금융 문자·메시지</option></select></label>
-      <label>알림에 표시된 계좌 끝 3~4자리 (선택)<input inputMode="numeric" maxLength={4} value={draft.accountSuffix ?? ""} onChange={e => patch({ accountSuffix: e.target.value || null })} /></label>
+      <label>알림을 보낸 앱 패키지<input disabled={retired} value={draft.sourceApp} maxLength={150} placeholder="com.kbstar.kbbank" onChange={e => {
+        const sourceApp = e.target.value;
+        patch({ sourceApp, ...(sourceApp !== "com.android.shell" && draft.parserVersion === "financial-message-v1" ? { parserVersion: "kb-v1" } : {}) });
+      }} /></label>
+      <label>알림 판독 형식<select disabled={retired} value={draft.parserVersion} onChange={e => patch({ parserVersion: e.target.value as SourceMappingSave["parserVersion"] })}>
+        <option value="kb-v1">KB 입출금</option><option value="kakao-v1">카카오뱅크 입출금</option><option value="toss-v1">토스 입출금</option>
+        {draft.sourceApp === "com.android.shell" ? <option value="financial-message-v1">합성 검수 전용 형식</option> : retired && draft.parserVersion === "financial-message-v1" ? <option value="financial-message-v1">기존 알림 형식</option> : null}
+      </select></label>
+      <label>알림에 표시된 계좌 끝 3~4자리 (선택)<input disabled={retired} inputMode="numeric" maxLength={4} value={draft.accountSuffix ?? ""} onChange={e => patch({ accountSuffix: e.target.value || null })} /></label>
       <p className={styles.hint}>전체 계좌번호는 입력하지 마세요. 비워두면 계좌 단서가 없는 알림에만 적용해요.</p>
-      <label>가계부 계좌<select value={draft.accountId} onChange={e => patch({ accountId: e.target.value })}><option value="">선택해 주세요</option>{accounts.filter(a => a.archivedAt === null || a.id === draft.accountId).map(a => <option key={a.id} value={a.id}>{a.name}{a.archivedAt ? " (보관)" : ""}</option>)}</select></label>
-      <label className={styles.checkboxLabel}><input type="checkbox" checked={draft.enabled} onChange={e => patch({ enabled: e.target.checked })} />이 연결 사용</label>
+      <label>가계부 계좌<select disabled={retired} value={draft.accountId} onChange={e => patch({ accountId: e.target.value })}><option value="">선택해 주세요</option>{accounts.filter(a => a.archivedAt === null || a.id === draft.accountId).map(a => <option key={a.id} value={a.id}>{a.name}{a.archivedAt ? " (보관)" : ""}</option>)}</select></label>
+      <label className={styles.checkboxLabel}><input type="checkbox" disabled={retired && !draft.enabled} checked={draft.enabled} onChange={e => patch({ enabled: e.target.checked })} />이 연결 사용</label>
     </fieldset>
     {(error || change.message) && <Feedback error message={error || change.message} />}
-    <div className={styles.actions}><button type="button" className={styles.button} disabled={change.pending} onClick={onClose}>{change.blocked ? "닫고 목록 확인" : "취소"}</button><button className={styles.primary} disabled={locked}>{change.pending ? "저장 중…" : "연결 저장"}</button></div>
+    <div className={styles.actions}><button type="button" className={styles.button} disabled={change.pending} onClick={onClose}>{change.blocked ? "닫고 목록 확인" : "취소"}</button><button className={styles.primary} disabled={locked || (retired && (draft.enabled || !initial.enabled))}>{change.pending ? "저장 중…" : "연결 저장"}</button></div>
   </form>;
 }
 export function SourceMappingsPage() {

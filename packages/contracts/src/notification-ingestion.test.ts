@@ -19,6 +19,30 @@ const value = {
 };
 
 describe("minimal notification ingestion contract", () => {
+  it.each([
+    "com.kakao.talk",
+    "com.samsung.android.messaging",
+    "com.google.android.apps.messaging",
+    "com.android.messaging",
+    "com.android.mms",
+    "com.kbstar.kbbank",
+  ])("rejects real message-format ingestion from %s", (sourceApp) => {
+    expect(NotificationIngestionInputSchema.safeParse({
+      ...value, sourceApp, parserVersion: "financial-message-v1",
+    }).success).toBe(false);
+    if (sourceApp !== value.sourceApp) {
+      expect(NotificationIngestionInputSchema.safeParse({
+        ...value, sourceApp, parserVersion: "kb-v1",
+      }).success).toBe(false);
+    }
+  });
+
+  it("keeps the message-format ingestion fixture available to the shell", () => {
+    expect(SyntheticNotificationIngestionInputSchema.safeParse({
+      ...value, sourceApp: "com.android.shell", parserVersion: "financial-message-v1",
+    }).success).toBe(true);
+  });
+
   it("accepts unassigned income/expense without an account or category", () => {
     expect(NotificationIngestionInputSchema.parse(value)).toEqual(value);
     expect(
@@ -146,5 +170,26 @@ describe("minimal notification ingestion contract", () => {
       NotificationReceiptSchema.safeParse({ ...receipt, amountKrw: 20_000 })
         .success,
     ).toBe(false);
+  });
+
+  describe("explicit synthetic fees", () => {
+    const shell = { ...value, sourceApp: "com.android.shell", parserVersion: "financial-message-v1" };
+
+    it.each(["income", "expense"])("preserves the primary and fee amounts for %s", (type) => {
+      expect(SyntheticNotificationIngestionInputSchema.safeParse({
+        ...shell, type, feeKrw: 370,
+      })).toMatchObject({ success: true, data: { amountKrw: 20_000, feeKrw: 370 } });
+    });
+
+    it.each([0, -1, 1.25, "370", null, 1_000_000_000_000])("rejects invalid fee %j", (feeKrw) => {
+      expect(NotificationIngestionInputSchema.safeParse({ ...shell, feeKrw }).success).toBe(false);
+    });
+
+    it.each([value, { ...value, parserVersion: shell.parserVersion }, { ...shell, parserVersion: "kb-v1" }])(
+      "does not authorize fees outside the explicit shell format",
+      (event) => {
+        expect(NotificationIngestionInputSchema.safeParse({ ...event, feeKrw: 370 }).success).toBe(false);
+      },
+    );
   });
 });

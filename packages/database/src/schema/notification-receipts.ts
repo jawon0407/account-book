@@ -8,6 +8,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 import { appLedger, ledgerBytea, ownerForeignKey } from "./ledger-shared.js";
@@ -21,6 +22,7 @@ export const notificationReceipts = appLedger
       userId: uuid("user_id").notNull(),
       eventId: uuid("event_id").notNull(),
       transactionId: uuid("transaction_id"),
+      feeTransactionId: uuid("fee_transaction_id"),
       status: text("status").notNull().default("stored"),
       collectorSession: uuid("collector_session"),
       matchKey: ledgerBytea("match_key"),
@@ -50,6 +52,21 @@ export const notificationReceipts = appLedger
         foreignColumns: [ledgerTransactions.id, ledgerTransactions.userId],
       }).onDelete("restrict"),
       index("notification_receipts_transaction").on(t.transactionId, t.userId),
+      foreignKey({
+        name: "notification_receipts_fee_transaction_fk",
+        columns: [t.feeTransactionId, t.userId],
+        foreignColumns: [ledgerTransactions.id, ledgerTransactions.userId],
+      }).onDelete("restrict"),
+      uniqueIndex("notification_receipts_fee_transaction")
+        .on(t.feeTransactionId, t.userId)
+        .where(sql`${t.feeTransactionId} is not null`),
+      check(
+        "notification_receipts_fee_synthetic_only",
+        sql`${t.feeTransactionId} is null or (
+          ${t.status}='stored' and ${t.transactionId} is not null and ${t.feeTransactionId}<>${t.transactionId}
+          and ${t.sourceApp}='com.android.shell' and ${t.parserVersion}='financial-message-v1'
+        )`,
+      ),
       check(
         "notification_receipts_event_v4",
         sql`${t.eventId}::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'`,

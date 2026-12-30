@@ -6,7 +6,7 @@ import ky, { type KyInstance } from "ky";
 import { buildApiError, type Account, type Category, type OpeningBaseline } from "@account-book/contracts";
 import { createLedgerApi, type LedgerApi } from "./api.js";
 import { ClassificationRulesPage } from "./classification-rules-page.js";
-import { SourceMappingsPage } from "./source-mappings-page.js";
+import { SourceMappingForm, SourceMappingsPage } from "./source-mappings-page.js";
 import { NotificationReviewsPage } from "./notification-reviews-page.js";
 import { TransactionFilters } from "./transactions/transaction-filters.js";
 import { createPrivateClient } from "./session-cache.js";
@@ -75,6 +75,33 @@ it("preserves the mapping draft on a stale save and requires fresh list before r
   expect(await writes[0]!.json()).toMatchObject({ expectedVersion: 2, accountSuffix: "5678" });
   fireEvent.click(screen.getByRole("button", { name: "닫고 목록 확인" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+it("locks retired mapping identity while letting the user turn it off", async () => {
+  const save = vi.fn(async () => undefined), noop = () => undefined;
+  const initial = {
+    id, expectedVersion: 2, sourceApp: "com.kakao.talk",
+    parserVersion: "financial-message-v1" as const, accountSuffix: "1234",
+    accountId: id, enabled: true,
+  };
+  show(<SourceMappingForm initial={initial} accounts={[account]} onSave={save}
+    onSaved={noop} onClose={noop} onPending={noop} />);
+  expect((screen.getByLabelText("알림을 보낸 앱 패키지") as HTMLInputElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "연결 저장" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByLabelText("이 연결 사용"));
+  fireEvent.submit(screen.getByRole("form"));
+  await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith({ ...initial, enabled: false }));
+});
+
+it("clears the synthetic-only option when leaving the synthetic source", () => {
+  const noop = () => undefined;
+  show(<SourceMappingForm initial={{
+    id, expectedVersion: 0, sourceApp: "com.android.shell",
+    parserVersion: "financial-message-v1", accountSuffix: null, accountId: id, enabled: false,
+  }} accounts={[account]} onSave={async () => undefined} onSaved={noop} onClose={noop} onPending={noop} />);
+  expect(screen.getByRole("option", { name: "합성 검수 전용 형식" })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("알림을 보낸 앱 패키지"), { target: { value: "com.kbstar.kbbank" } });
+  expect(screen.queryByRole("option", { name: "합성 검수 전용 형식" })).toBeNull();
+  expect((screen.getByLabelText("알림 판독 형식") as HTMLSelectElement).value).toBe("kb-v1");
 });
 it("starts rules disabled, previews without saving, and drops stale preview text after editing", async () => {
   const requests = setup(async request => new URL(request.url).pathname.endsWith("/preview") ? Response.json({ categoryId: id, matchedRuleIds: [id], outcome: "matched" }) : undefined);

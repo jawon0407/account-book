@@ -154,8 +154,11 @@ export async function openNotificationConsentDatabase(
       );
     if (storage)
       await admin.query(await readFile(new URL("../../../supabase/migrations/20261104054904_notification_background_consent.sql", import.meta.url), "utf8"));
-    if (storage && ingestion)
+    if (storage && ingestion) {
       await admin.query(await readFile(new URL("../../../supabase/migrations/20261214011500_notification_payment_instrument.sql", import.meta.url), "utf8"));
+      await admin.query(await readFile(new URL("../../../supabase/migrations/20261222114000_synthetic_notification_fee.sql", import.meta.url), "utf8"));
+      await admin.query(await readFile(new URL("./synthetic-notification-fee-fixture.sql", import.meta.url), "utf8"));
+    }
     await admin.query("reset role");
     for (const role of roles)
       await admin.query(
