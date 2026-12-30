@@ -7,3 +7,31 @@ it("allows explicit no-hint mappings, not full numbers or unsafe sources",()=>{
  for(const patch of [{accountSuffix:"1234567"},{accountSuffix:"***569"},{sourceApp:"https://host"},{ownerId:"other"},{expectedVersion:-1}])
  expect(SourceMappingSaveSchema.safeParse({...value,...patch}).success).toBe(false);
 });
+
+it.each([
+  "com.kakao.talk",
+  "com.samsung.android.messaging",
+  "com.google.android.apps.messaging",
+  "com.android.messaging",
+  "com.android.mms",
+])("only allows a disabled update request for retired source %s", (sourceApp) => {
+  const retired = { ...value, sourceApp };
+  expect(SourceMappingSaveSchema.safeParse(retired).success).toBe(false);
+  expect(SourceMappingSaveSchema.safeParse({
+    ...retired, expectedVersion: 1, enabled: true,
+  }).success).toBe(false);
+  expect(SourceMappingSaveSchema.safeParse({
+    ...retired, expectedVersion: 1,
+  }).success).toBe(true);
+});
+
+it("keeps the message format available only to the synthetic shell", () => {
+  const message = { ...value, parserVersion: "financial-message-v1", enabled: true };
+  expect(SourceMappingSaveSchema.safeParse(message).success).toBe(true);
+  expect(SourceMappingSaveSchema.safeParse({
+    ...message, sourceApp: "com.kbstar.kbbank",
+  }).success).toBe(false);
+  expect(SourceMappingSaveSchema.safeParse({
+    ...message, sourceApp: "com.kbstar.kbbank", parserVersion: "kb-v1",
+  }).success).toBe(true);
+});

@@ -23,6 +23,10 @@ object FinancialNotificationParser {
     """(?<![a-z])(?:p[^\p{L}\p{N}]*i[^\p{L}\p{N}]*n|o[^\p{L}\p{N}]*t[^\p{L}\p{N}]*p|cv[cv]|password|passcode)(?![a-z])""",
     RegexOption.IGNORE_CASE
   )
+  private val additionalPasswordLabel = Regex(
+    """(?<![a-z])pass[^\p{L}\p{N}]++(?:word|code)(?![a-z])""",
+    RegexOption.IGNORE_CASE
+  )
   private val codeSpaces = Regex("""[\p{Zs}\t]""")
   private val standaloneCode = Regex("""\p{Nd}{4,8}""")
 
@@ -78,10 +82,12 @@ object FinancialNotificationParser {
   }
 
   /** Normalize only for exclusion: never admit or rewrite a merchant based on these derived strings. */
-  private fun hasSensitivePaymentLabel(body: String): Boolean {
+  internal fun hasSensitivePaymentLabel(body: String, includeAdditionalPasswordLabels: Boolean = false): Boolean {
     val normalized = Normalizer.normalize(body, Normalizer.Form.NFKC)
     val compact = labelSeparators.replace(normalized, "")
-    return sensitiveKoreanLabel.containsMatchIn(compact) || sensitiveCodeContext.containsMatchIn(compact) ||
+    return (includeAdditionalPasswordLabels &&
+      ("비번" in compact || additionalPasswordLabel.containsMatchIn(normalized))) ||
+      sensitiveKoreanLabel.containsMatchIn(compact) || sensitiveCodeContext.containsMatchIn(compact) ||
       sensitiveLatinLabel.containsMatchIn(normalized)
   }
 

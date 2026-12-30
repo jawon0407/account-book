@@ -1,4 +1,4 @@
-import {SourceMappingSchema,SourceMappingSaveSchema,type SourceMappingSave} from "@account-book/contracts";
+import {SourceMappingSchema,SourceMappingSaveSchema,notificationMappingRestriction,type SourceMappingSave} from "@account-book/contracts";
 import {CoreError} from "../core/core-error.js";
 import {input} from "../core/validation.js";
 import {boundedRows,isoTimestamp,safeInteger} from "../core/serialization.js";
@@ -19,8 +19,18 @@ export class SourceMappingsRepository {
       // 다른 ID의 동시 생성도 직렬화하고 접수/규칙 저장과 사용자→계좌 잠금 순서를 맞춘다.
       await client.query('select user_id from "user".users where user_id=$1 for update',[userId]);
       await client.query("select pg_advisory_xact_lock(hashtextextended($1,0))",[`${userId}:source-mapping:${value.id}`]);
-      const old=(await client.query("select version from finance.notification_source_mappings where user_id=$1 and id=$2 for update",[userId,value.id])).rows[0];
+      const old=(await client.query<{
+        version:string;source_app:string;parser_version:string;account_suffix:string|null;account_id:string;
+      }>("select version,source_app,parser_version,account_suffix,account_id from finance.notification_source_mappings where user_id=$1 and id=$2 for update",[userId,value.id])).rows[0];
       if((old?safeInteger(old.version):0)!==value.expectedVersion)throw new CoreError("LEDGER_VERSION_CONFLICT",409);
+      const wasRetired=old && notificationMappingRestriction(old.source_app,old.parser_version);
+      if(wasRetired || notificationMappingRestriction(value.sourceApp,value.parserVersion)){
+        if(!old || value.enabled || old.source_app!==value.sourceApp || old.parser_version!==value.parserVersion ||
+          old.account_suffix!==value.accountSuffix || old.account_id!==value.accountId)
+          throw new CoreError("LEDGER_VALIDATION_FAILED",400);
+        const result=await client.query("update finance.notification_source_mappings set enabled=false where user_id=$1 and id=$2 returning *",[userId,value.id]);
+        return mapping(result.rows[0]);
+      }
       // 비활성 연결도 목록에 남는다. 한도에서는 신규 생성만 막고 기존 수정은 허용한다.
       if(!old && (await client.query("select 1 from finance.notification_source_mappings where user_id=$1 offset $2 limit 1",[userId,999])).rowCount)
         throw new CoreError("LEDGER_VALIDATION_FAILED",400);

@@ -48,13 +48,17 @@ object CashNotificationParser {
   // Match the whole layout: an optional balance cannot turn another line into a name.
   private const val NAME = """[\p{L}0-9()&· -]{1,80}?"""
   private val bareMethod = Regex(METHOD)
-  private const val METHOD_AMOUNT = """$METHOD(?:입금|출금)[ \t]+$MONEY[ \t]*원?"""
+  private const val DETAIL_AMOUNT = """[ \t]+$MONEY[ \t]*원?"""
+  private const val METHOD_AMOUNT = """$METHOD(?:입금|출금)$DETAIL_AMOUNT"""
   private const val BALANCE_ROW = """잔액[ \t]*(?:0|$MONEY)[ \t]*원?"""
   private val partyMethodRow = Regex("""($NAME)\s+$METHOD_AMOUNT\s+$BALANCE_ROW""")
   private val compactPartyRow = Regex("""($NAME)[ \t]+$METHOD_AMOUNT""")
   private val debitMethodRow = Regex("""(?:$NAME[ \t]+)?${METHOD}출금[ \t]+($MONEY)[ \t]*원?""")
   private val checkCardDebit = Regex("""(?<!\S)체크카드출금[ \t]+($MONEY)[ \t]*원?(?![\d.,])(?=\s|$)""")
   private val memberPartyRows = Regex("""($NAME)(?:\r?\n$METHOD_AMOUNT)?(?:\r?\n$BALANCE_ROW)?""")
+  // Metadata only: do not add 자동이체 to the methods that can prove a movement.
+  private val memberAutomaticDebitRows = Regex("""($NAME)\r?\n자동이체출금$DETAIL_AMOUNT(?:\r?\n$BALANCE_ROW)?""")
+  private val missingAutomaticDebitParty = setOf("자동이체", "상대미표시", "미표시", "미상", "없음", "미지정")
   private val nonName = Regex("""계좌|끝자리|거래(?:금액|시각|시간|일시|내역)|(?:^| )(?:적요|메모|수수료|잔액|안내|알림)(?: |$)|(?:하세요|습니다|입니다|이에요|예요)$""")
   private val ownerLabel = Regex("""(?<![\p{L}\p{N}])예금주(?:명|정보)?(?:은|는|이|가)?(?![\p{L}\p{N}])""")
   private val emailLike = Regex("""\S+[@＠]\S+""")
@@ -94,7 +98,13 @@ object CashNotificationParser {
       val row = memberDetails ?: body.trim()
       val layout = partyMethodRow.matchEntire(row) ?: compactPartyRow.matchEntire(row)
         ?: memberDetails?.let(memberPartyRows::matchEntire)
-      safeParty(layout?.groupValues?.get(1)?.trim())
+      val partyName = layout?.groupValues?.get(1)?.trim() ?: memberDetails
+        ?.takeIf { direction == "출금" }?.let(memberAutomaticDebitRows::matchEntire)
+        ?.groupValues?.get(1)?.trim()?.takeUnless {
+          it.replace(" ", "") in missingAutomaticDebitParty ||
+            FinancialNotificationParser.hasSensitivePaymentLabel(it, includeAdditionalPasswordLabels = true)
+        }
+      safeParty(partyName)
     }
     val time = (labeledTime.findAll(body).map { it.groupValues[1] } +
       listOfNotNull(match?.value?.let { timeToken.find(it)?.value }).asSequence()).distinct().singleOrNull().orEmpty()

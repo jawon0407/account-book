@@ -5,6 +5,7 @@ import { ManualLedgerTimeInputSchema } from "./transaction-time.js";
 import {
   AccountSuffixSchema,
   NotificationParserSchema,
+  notificationMappingRestriction,
 } from "./source-mappings.js";
 
 const Generation = z.number().int().min(1).max(2_147_483_647);
@@ -41,9 +42,6 @@ export const NotificationIngestionInputSchema = z
     consentVersion: Generation,
     sourceApp: z.enum([
       ...BankPilotSourceSchema.options,
-      "com.kakao.talk",
-      "com.samsung.android.messaging",
-      "com.google.android.apps.messaging",
       "com.android.shell",
     ]),
     parserVersion: NotificationParserSchema,
@@ -72,6 +70,10 @@ export const NotificationIngestionInputSchema = z
       .optional(),
   })
   .strict()
+  .refine(
+    ({ sourceApp, parserVersion }) => !notificationMappingRestriction(sourceApp, parserVersion),
+    { path: ["parserVersion"], message: "NOTIFICATION_SOURCE_FORMAT_MISMATCH" },
+  )
   .refine(
     ({ paymentInstrument, sourceApp, parserVersion, type }) => {
       if (paymentInstrument === undefined) return true;
