@@ -40,15 +40,16 @@ export function registerRequestBodyParsers(app: NestFastifyApplication): void {
 
 /**
  * 환경 변수를 읽고 API 구성, 파서, 보안 헤더, 종료 훅을 준비한 뒤 HTTP 포트를 연다.
+ * @param options - 별도 실행기가 초기화 실패를 고정 오류로 처리할 경우 abort를 끈다.
  * @returns 서버의 listen이 완료되면 이행되는 Promise.
  * @throws 잘못된 설정이나 플러그인·서버 시작 실패. 직접 실행한 경우 종료 코드 1로 처리된다.
  */
-async function bootstrap(): Promise<void> {
+export async function bootstrap({ abortOnError = true } = {}): Promise<void> {
   const environment = getApiEnvironment();
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
     createApiFastifyAdapter(),
-    { logger: false },
+    { logger: false, abortOnError },
   );
   registerRequestBodyParsers(app);
   await configureApiApplication(app);

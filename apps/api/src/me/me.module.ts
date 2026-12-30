@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
 import { Pool } from "pg";
+import { privateBetaPgConfig } from "@account-book/database/private-beta";
 import { AuthGuard } from "../auth/auth.guard.js";
 import {
   ACCESS_TOKEN_VERIFIER,
@@ -27,8 +28,10 @@ export const API_DATABASE_POOL = Symbol("API_DATABASE_POOL");
        */
       useFactory: () => {
         const environment = getApiEnvironment();
+        const connection = privateBetaPgConfig(process.env, "app_api", environment.apiDatabaseUrl)
+          ?? { connectionString: environment.apiDatabaseUrl };
         const pool = new Pool({
-          connectionString: environment.apiDatabaseUrl,
+          ...connection,
           max: 5,
           connectionTimeoutMillis: 2_000,
           idleTimeoutMillis: 10_000,

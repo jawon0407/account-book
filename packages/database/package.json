@@ -7,6 +7,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./private-beta": {
+      "types": "./dist/private-beta.d.ts",
+      "default": "./dist/private-beta.js"
     }
   },
   "scripts": {

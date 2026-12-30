@@ -72,6 +72,9 @@ importers:
       '@account-book/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@account-book/database':
+        specifier: workspace:*
+        version: link:../../packages/database
       '@fastify/helmet':
         specifier: 13.1.0
         version: 13.1.0
