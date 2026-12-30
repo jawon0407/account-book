@@ -9,9 +9,25 @@ fun main() {
   checkFinancialMessageFormats()
   checkCardBills()
   checkCaptureDelivery()
+  val normal = CaptureSourcePolicy(syntheticOnly = false)
+  val kb = "com.kbstar.kbbank"
+  val disabled = CaptureEngine { 100L }
+  disabled.connection(true)
+  val blocked = disabled.begin(activityResumed = true)
+  val verification = disabled.beginVerification(blocked)
+  disabled.renew(blocked, verification)
+  var ordinaryReads = 0
+  for (app in listOf(kb, "com.kakaobank.channel", "viva.republica.toss", "com.android.shell")) {
+    disabled.receive("ordinary-$app", app, false, 1000L) { ordinaryReads++; "" to "" }
+    check(!normal.accepts(app, null) && !normal.accepts(app, "account-book-test-expense")) {
+      "Ordinary builds must not admit any notification source: $app"
+    }
+  }
+  check(ordinaryReads == 0 && verification == -1 && !disabled.snapshot().running)
+
   // A native confirmation dialog takes window focus without pausing the Activity.
   // Start uses the current Activity lifecycle, not the stale/module-created focus flag.
-  val resumed = CaptureEngine { 100L }
+  val resumed = CaptureEngine("com.android.shell") { 100L }
   resumed.connection(true)
   val resumedEpoch = resumed.begin(wallTime = 1000L, activityResumed = true)
   check(resumed.renew(resumedEpoch, resumed.beginVerification(resumedEpoch))) {
@@ -32,12 +48,8 @@ fun main() {
   resumed.foreground(true)
   check(!resumed.snapshot().running && resumed.beginVerification(explicitEpoch) == -1)
 
-  // Test-only OS notifications must never broaden the normal bank-source policy.
-  val normal = CaptureSourcePolicy(syntheticOnly = false)
+  // Test-only OS notifications must never enable bank notifications.
   val synthetic = CaptureSourcePolicy(syntheticOnly = true)
-  check(normal.packageName == "com.kbstar.kbbank")
-  check(normal.accepts("com.kbstar.kbbank", null))
-  check(!normal.accepts("com.android.shell", "account-book-test-expense"))
   check(synthetic.packageName == "com.android.shell")
   check(synthetic.accepts("com.android.shell", "account-book-test-expense"))
   check(!synthetic.accepts("com.android.shell", "account-book-test-qwen-ledger")) {
@@ -60,11 +72,11 @@ fun main() {
       syntheticReads++; "출금 19,800원" to fakeBody
     }
   }
-  deliver(normal.packageName, "account-book-test-expense")
+  deliver(kb, "account-book-test-expense")
   deliver(synthetic.packageName, null)
   check(syntheticReads == 0)
   // Engine itself keeps the configured source, without relabeling shell as a bank.
-  syntheticEngine.receive("bank", normal.packageName, false, 1000L) {
+  syntheticEngine.receive("bank", kb, false, 1000L) {
     syntheticReads++; "출금 19,800원" to fakeBody
   }
   check(syntheticReads == 0)
@@ -75,7 +87,7 @@ fun main() {
   check(syntheticReads == 1 && syntheticEngine.snapshot().last == null)
 
   var now = 100L
-  val engine = CaptureEngine { now }
+  val engine = CaptureEngine(kb) { now }
   var reads = 0
   val body = "가*나 10/29 15:53 123456-**-***789 가상상점\n체크카드출금 19,800 잔액230,121"
   fun receive(key: String = "event-1", source: String = "com.kbstar.kbbank", summary: Boolean = false) {
@@ -138,7 +150,7 @@ fun main() {
 
   // Regression: native bridge scheduling must not extend the five-second verification window.
   var boundaryTime = 100L
-  val boundary = CaptureEngine { boundaryTime }
+  val boundary = CaptureEngine("com.android.shell") { boundaryTime }
   boundary.foreground(true); boundary.connection(true)
   val boundaryEpoch = boundary.begin()
   val ticket = boundary.beginVerification(boundaryEpoch)

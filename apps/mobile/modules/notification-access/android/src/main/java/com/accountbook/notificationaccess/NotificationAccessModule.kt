@@ -46,7 +46,8 @@ class NotificationAccessModule : Module() {
     }
     AsyncFunction("finishBillAuthority") { nonce:String, verdict:String -> BillDueJob.resolve(nonce,verdict) }
     Constants("backgroundCaptureEnabled" to BuildConfig.BACKGROUND_CAPTURE_ENABLED,
-      "syntheticCaptureOnly" to BuildConfig.SYNTHETIC_CAPTURE_ONLY)
+      "syntheticCaptureOnly" to BuildConfig.SYNTHETIC_CAPTURE_ONLY,
+      "liveCaptureEnabled" to BuildConfig.LIVE_CAPTURE_ENABLED)
     OnActivityEntersForeground {
       NotificationAccessService.capture.foreground(true)
       appContext.reactContext?.let { runCatching { CardReminders.resume(it) } }
@@ -68,6 +69,7 @@ class NotificationAccessModule : Module() {
     AsyncFunction("stopBackgroundCapture") { BackgroundNotificationRuntime.engine.stopForUser() }.runOnQueue(Queues.DEFAULT)
     AsyncFunction("backgroundCaptureSnapshot") { BackgroundNotificationRuntime.engine.snapshot() }.runOnQueue(Queues.MAIN)
     AsyncFunction("beginCapture") {
+      check(BuildConfig.SYNTHETIC_CAPTURE_ONLY && !BuildConfig.BACKGROUND_CAPTURE_ENABLED)
       val activity = appContext.currentActivity
       // Alert can still own window focus when its confirm callback runs. A resumed
       // Activity is the foreground boundary; pause/destroy callbacks still stop capture.
