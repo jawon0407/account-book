@@ -53,7 +53,7 @@ fun checkCaptureDelivery() {
   receive("capacity-32")
   check(!engine.snapshot().running && engine.pendingEvents(capacity).isEmpty())
 
-  val bank = CaptureEngine { 100L }
+  val bank = CaptureEngine("com.kbstar.kbbank") { 100L }
   bank.foreground(true); bank.connection(true)
   val bankEpoch = bank.begin(); check(bank.renew(bankEpoch, bank.beginVerification(bankEpoch)))
   bank.receive("bank", "com.kbstar.kbbank", false, 1000L) {

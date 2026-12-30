@@ -27,6 +27,7 @@ type State = Readonly<{
 }>;
 /** 설정 화면 안에서만 판독한다. 상태 조회가 실패하면 짧은 네이티브 허용을 갱신하지 않는다. */
 export class CollectionRuntime {
+  readonly syntheticOnly = true;
   private state: State = { phase: "stopped", result: null, notice: null };
   private listeners = new Set<() => void>();
   private run = 0;

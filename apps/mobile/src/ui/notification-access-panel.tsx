@@ -24,8 +24,8 @@ export function NotificationAccessPanel({
   const flow = useSyncExternalStore(enrollment.subscribe, enrollment.snapshot);
   const presentation = consentPresentation(state);
   const busy = presentation.busy || flow.busy;
-  const action = presentation.primaryAction;
   const disclosure = captureDisclosure(enrollment.capture);
+  const action = disclosure.available ? presentation.primaryAction : presentation.alternateAction;
   const [dialog, setDialog] = useState<ConsentDialogProps | null>(null);
 
   /** 현재 상태에 맞는 확인 팝업만 연다. 팝업을 열거나 취소하는 것만으로는 저장하지 않는다. */
@@ -38,7 +38,9 @@ export function NotificationAccessPanel({
           : "Android 알림 접근을 확인해 주세요",
         (presentation.canWithdraw
           ? "이 휴대폰의 금융 알림 처리 동의를 철회해요. 대표 기기 지정과 기존 거래는 그대로 유지돼요."
-          : "서버 동의 상태를 확인하지 못했어요. 동의 철회가 완료됐다고 표시하지 않으며, 휴대폰의 알림 접근은 직접 끌 수 있어요.") +
+          : state.phase === "ready" && state.consent
+            ? "금융 알림 처리에 동의하지 않은 상태지만 Android 알림 접근이 아직 켜져 있어요."
+            : "서버 동의 상태를 확인하지 못했어요. 동의 철회가 완료됐다고 표시하지 않으며, 휴대폰의 알림 접근은 직접 끌 수 있어요.") +
           `\n\nAndroid 접근이 켜져 있으면 다음 설정 화면에서 ${disclosure.accessAppName}의 알림 접근을 직접 꺼 주세요. 앱에서 OS 권한을 자동으로 해제할 수는 없어요.`,
         [
           { text: "취소", style: "cancel" },
@@ -125,7 +127,7 @@ export function NotificationAccessPanel({
         <View style={styles.actionColumn}>
           <NotificationAccessGuide mode={enrollment.capture ?? {}} />
         </View>
-        <View style={styles.actionColumn}>
+        {disclosure.available || action !== "none" ? <View style={styles.actionColumn}>
           <Action
             label={
               action === "deny"
@@ -138,13 +140,13 @@ export function NotificationAccessPanel({
             disabled={busy || action === "none"}
             onPress={showAccessChoice}
           />
-        </View>
+        </View> : null}
       </View>
-      <Text style={common.secondary}>
+      {disclosure.available ? <Text style={common.secondary}>
         알림 허용과 대표 기기 지정은 별도예요. Android 권한은 설정에서 직접
         선택하며, 돌아오면 실제 상태를 다시 확인해요. 허용하지 않아도 수기
         장부는 사용할 수 있어요.
-      </Text>
+      </Text> : <Text style={common.secondary}>{disclosure.stop}</Text>}
     </View>
   );
 }

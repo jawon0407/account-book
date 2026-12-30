@@ -1,12 +1,19 @@
 import {describe,expect,it} from "vitest";
 import {bankPilotChoices,captureDisclosure} from "./capture-disclosure";
 describe("build-specific capture disclosure",()=>{
-  it("defaults to synthetic foreground and never promises background persistence",()=>{
-    const copy=captureDisclosure();expect(copy.scope).toContain("합성 전용");
+  it("does not claim a working test mode when the capture capability is missing",()=>{
+    for (const mode of [undefined, {}, {background:true}, {syntheticOnly:false}]) {
+      const copy = captureDisclosure(mode);
+      expect(copy.scope).toContain("알림 판독을 지원하지 않아요");
+      expect(copy.consent).not.toMatch(/합성 전용|판독 시작|시험 거래|서버에 보내요/);
+    }
+  });
+  it("preserves explicit synthetic foreground without background persistence",()=>{
+    const copy=captureDisclosure({syntheticOnly:true});expect(copy.scope).toContain("합성 전용");
     expect(copy.lifecycle).toContain("다른 화면·앱으로 이동하면 중지");
   });
   it("requires explicit live build identity rather than assuming it from background capability",()=>{
-    expect(captureDisclosure({background:true}).scope).toContain("합성 전용");
+    expect(captureDisclosure({background:true,syntheticOnly:true}).scope).toContain("합성 전용");
     const copy=captureDisclosure({background:true,syntheticOnly:false});
     expect(copy.scope).toContain("카카오뱅크");expect(copy.scope).toContain("토스");expect(copy.scope).toContain("10분");expect(copy.scope).toContain("1건");
     expect(copy.scope).toContain("실제 알림 제한 시험");expect(copy.scope).toContain("문자·카카오톡은 아직 처리하지 않아요");

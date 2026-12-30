@@ -55,6 +55,9 @@ export function NotificationAccessGuide({ mode }: { mode?: CaptureMode }) {
               </Pressable>
             </View>
             <ScrollView contentContainerStyle={styles.details}>
+              {!disclosure.available ? (
+                <Section title="알림 판독 안내" paragraphs={[disclosure.scope, disclosure.accessIntro, disclosure.stop]} />
+              ) : <>
               <Text style={common.body}>
                 안내를 읽는 것만으로는 동의하지 않아요. ‘알림 허용’ 팝업에서
                 동의한 뒤 Android 설정에서 권한을 직접 선택해야 해요.
@@ -112,6 +115,7 @@ export function NotificationAccessGuide({ mode }: { mode?: CaptureMode }) {
                   "알림이 오지 않거나 내용이 숨겨진 경우, 지원하지 않는 형식은 자동 기록을 보장할 수 없어요. 빠진 거래는 직접 작성하고, 다시 켜도 중지 중의 알림을 소급 수집하지 않는 방식이에요.",
                 ]}
               />
+              </>}
             </ScrollView>
           </View>
         </SafeAreaView>

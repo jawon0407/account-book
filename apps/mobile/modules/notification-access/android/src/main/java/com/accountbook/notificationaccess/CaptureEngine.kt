@@ -8,7 +8,7 @@ data class CaptureSnapshot(val running: Boolean, val parsed: Int, val unrecogniz
 }
 
 /** 메모리 한정 수신 경계. monotonic 시계를 쓰며 늦은 갱신은 중지 이후 세대에 적용하지 않는다. */
-class CaptureEngine(private val allowedSource: String = "com.kbstar.kbbank", private val elapsed: () -> Long) {
+class CaptureEngine(private val allowedSource: String? = null, private val elapsed: () -> Long) {
   private var epoch = 0
   private var foreground = false
   private var connected = false
@@ -29,7 +29,10 @@ class CaptureEngine(private val allowedSource: String = "com.kbstar.kbbank", pri
   /** @param activityResumed 시작 시점의 실제 Activity 활성 상태. 팝업의 입력 초점과 구분한다.
    * 검증 전이므로 시작 의도만 만들며 아직 본문을 읽지 않는다. */
   @Synchronized fun begin(wallTime: Long = 0, activityResumed: Boolean = foreground): Int {
-    stop(); runId=java.util.UUID.randomUUID().toString(); foreground = activityResumed; pending = foreground && connected; startedAt = wallTime; return epoch
+    stop(); runId=java.util.UUID.randomUUID().toString(); foreground = activityResumed
+    pending = allowedSource != null && foreground && connected
+    startedAt = wallTime
+    return epoch
   }
   /** 서버 조회 전에 네이티브 시계로 만료를 고정한다. 브리지 지연은 허용 시간을 늘리지 않는다. */
   @Synchronized fun beginVerification(expected: Int): Int {
