@@ -110,6 +110,7 @@ fun checkFinancialFormats(){
    check(decide(kb,title,"모의상점 오픈뱅킹출금 4,900원 잔액 93,000원") !is CashDecision.Record)
  checkKbCounterpartyTransferBoundary()
  checkKbPrivateCounterpartyFields()
+ checkKbAutomaticTransferParty()
  check((decide(kb,"입금 5,000원",head+"가상 상대\n타행환입금 5,000 잔액 7,500") as CashDecision.Record).preview.counterparty == "가상 상대")
  check((decide(kb,"입금 5,000원",head+"12345678901234\n타행환입금 5,000 잔액 7,500") as CashDecision.Record).preview.counterparty == null)
  val tossApp = "viva.republica.toss"
@@ -147,6 +148,43 @@ fun checkFinancialFormats(){
  for (text in listOf("입금 예정", "인증코드", "승인 안내", "", "x".repeat(2049)))
    check(decide(tossApp, "10,000원 입금", text) == CashDecision.Ignore)
  println("PASS: KB/Kakao/Toss and strict synthetic financial message formats")
+}
+
+/** A name supplements an independently confirmed KB debit; it cannot prove a transaction. */
+private fun checkKbAutomaticTransferParty() {
+ val kb = "com.kbstar.kbbank"
+ val header = "모*형님 11/20 12:10 000000-**-***321"
+ val debit = "자동이체출금 12,340"
+ fun decide(body: String, title: String = "출금 12,340원") =
+   NotificationSourceParser.decide(kb, title, body, 1793768400000L, allowPaymentDetails = false)
+ fun event(body: String): CaptureEvent {
+   val record = decide(body) as? CashDecision.Record ?: error("Missing confirmed KB debit")
+   return CaptureEvent.from(kb, record.preview).also {
+     check(it.direction == "expense" && it.amount == 12340L && it.parserVersion == "kb-v1")
+     check(it.paymentInstrument == null)
+   }
+ }
+ for (body in listOf(
+   "$header 가상통신\n$debit",
+   "$header 가상통신\r\n${debit}원\r\n잔액 12,340원",
+   "$header 가상통신\n오픈뱅킹출금 12,340"
+ )) {
+   val row = event(body)
+   check(row.counterpartyName == "가상통신") { "KB debit lost the verified member-row counterparty" }
+   val sent = captureSyntheticPost(row)
+   check(sent.getString("counterpartyName") == "가상통신" && sent.getLong("amountKrw") == 12340L)
+   check(sent.getString("accountSuffix") == "321" && !sent.toString().contains("모*형"))
+ }
+ for (body in listOf(
+   "$header 가상통신\n미등록출금 12,340", "$header 가상통신\n$debit\n추가 안내",
+   "$header 가상통신\n가상전력\n$debit", "$header 자동이체\n$debit", "$header 상대 미표시\n$debit",
+   "$header 가상연락처 010-0000-0000\n$debit", "$header 보 안 코 드\n$debit", "$header 비 번 1234\n$debit",
+   "$header pass code 1234\n$debit", "$header pass word 1234\n$debit",
+   "가상통신\n$debit", "모*형님 11/20 12:10 000000-00-000321 가상통신\n$debit"
+ )) check(event(body).counterpartyName == null) { "Unverified or sensitive KB counterparty" }
+ for (body in listOf("$header 가상통신\n자동이체출금 12,341", "$header 가상통신\n$debit 예정", "$header 가상통신\n$debit 취소"))
+   check(decide(body) !is CashDecision.Record)
+ check(decide("$header 가상통신\n$debit", "입금 12,340원") !is CashDecision.Record)
 }
 
 private fun checkKbPrivateCounterpartyFields() {
