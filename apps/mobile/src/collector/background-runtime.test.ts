@@ -58,6 +58,26 @@ describe("explicit background capture lifecycle",()=>{
     expect(f.model.snapshot()).toMatchObject({checkpoint:"서버 전송 시도"});
     expect(f.api.startBackgroundCapture).toHaveBeenCalledOnce();
   });
+  it.each([
+    ["authority_unavailable", "received", "대상 알림 수신 · 권한 확인 단계", "읽지 않았어요", "전송하지 않았어요"],
+    ["authority_unavailable_after_read", "parsed", "입출금 판독 완료", "전송하지 않았어요", "읽지 않았어요"],
+  ])("explains a possible recording gap for %s without retrying", async (reason, stage, checkpoint, notice, wrong) => {
+    vi.useFakeTimers();
+    const f = fixture(false);
+    await f.model.prepareStart("com.kbstar.kbbank")();
+    f.model.setVisible(false);
+    const stopped = { running:false, parsed:0, unrecognized:0, stored:0, syntheticOnly:false, reason, stage };
+    f.native.backgroundCaptureSnapshot.mockResolvedValue(stopped);
+    f.model.setVisible(true);
+    await vi.advanceTimersByTimeAsync(10000);
+    const state = f.model.snapshot();
+    expect(state).toMatchObject({ phase:"error", checkpoint });
+    expect(state.notice).toContain(notice);
+    expect(state.notice).not.toContain(wrong);
+    expect(state.notice).toContain("빠진 거래가 있을 수 있어요");
+    expect(state.notice).not.toContain("이미 저장됐을 수 있어요");
+    expect(f.api.startBackgroundCapture).toHaveBeenCalledOnce();
+  });
   it("waits for the server close even after returning to the app and preserves an uncertain result",async()=>{
     vi.useFakeTimers();const f=fixture();
     const stopped={running:false,parsed:0,unrecognized:0,stored:0,syntheticOnly:false};

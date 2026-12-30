@@ -18,13 +18,17 @@ private class Run(private val host: String = origin,
   val records = mutableListOf<CaptureEvent>()
   var now = 100L
   var authority = true
+  var verificationFailure: Exception? = null
   var reads = 0
   var calls = 0
   private val wall = 1793757600000L
   private val session = BackgroundCaptureSession.create(host, "A".repeat(43),
     "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", 1, 1, host, bankSource)
   private val transport = object : BackgroundNotificationTransport {
-    override fun verify(session: BackgroundCaptureSession, current: () -> Boolean) = authority && current()
+    override fun verify(session: BackgroundCaptureSession, current: () -> Boolean): Boolean {
+      verificationFailure?.let { throw it }
+      return authority && current()
+    }
     override fun send(session: BackgroundCaptureSession, event: CaptureEvent, current: () -> Boolean): String {
       check(current()); records.add(event); return "stored"
     }
@@ -58,6 +62,7 @@ private fun checkOne(records: List<CaptureEvent>) {
 
 fun checkSyntheticQwenLedger() {
   checkBankRouting()
+  checkAuthorityGap()
   checkRulesDoNotWaitForModel()
   checkAsyncEvidenceCannotOutliveAuthority()
   checkBusyModelAndLateErrorKeepRuleLaneAvailable()
@@ -104,6 +109,32 @@ fun checkSyntheticQwenLedger() {
     headline = "출금 4,900원", message = "모의상점 오픈뱅킹출금 4,900원")
   check(known.calls == 0 && known.records.single().amount == 4900L)
   println("PASS: synthetic Qwen receipt gates, original evidence, revocation, deadline, and legacy rule")
+}
+
+private fun checkAuthorityGap() {
+  val kb = "com.kbstar.kbbank"
+  for (failure in listOf(null, java.io.IOException("unavailable"))) {
+    fun deny(run: Run) {
+      run.authority = false
+      run.verificationFailure = failure
+    }
+    val before = Run(bankSource = kb)
+    deny(before)
+    before.receive(source = kb, headline = statement)
+    check(before.reads == 0 && before.calls == 0 && before.records.isEmpty())
+    check(before.engine.snapshot()["reason"] == "authority_unavailable" && before.engine.snapshot()["stage"] == "received")
+
+    val after = Run(bankSource = kb) { _, run -> deny(run); exact }
+    after.receive(source = kb, headline = statement)
+    check(after.reads == 1 && after.calls == 1 && after.records.isEmpty())
+    val status = after.engine.snapshot()
+    check(status["reason"] == "authority_unavailable_after_read" && status["stage"] == "parsed" && status["running"] == false) {
+      "Expected a post-read, pre-send stop; got ${status["reason"]} at ${status["stage"]}"
+    }
+  }
+  val expired = Run { _, run -> run.verificationFailure = BackgroundAuthenticationExpired(); exact }
+  expired.receive()
+  check(expired.calls == 1 && expired.records.isEmpty() && expired.engine.snapshot()["reason"] == "auth_refresh_required")
 }
 
 private fun checkRulesDoNotWaitForModel() {
