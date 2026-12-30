@@ -13,7 +13,7 @@ const checkpoints = {
 export const BackgroundSnapshotSchema = z.object({
   running: z.boolean(), parsed: z.number().int().min(0).max(256),
   unrecognized: z.number().int().min(0).max(256), stored: z.number().int().min(0).max(256),
-  reason: z.enum(["unsupported_build", "authority_unavailable", "auth_refresh_required", "listener_disconnected", "capacity_reached",
+  reason: z.enum(["unsupported_build", "authority_unavailable", "authority_unavailable_after_read", "auth_refresh_required", "listener_disconnected", "capacity_reached",
     "delivery_unconfirmed", "dispatch_failed", "time_setup_required", "time_review_required", "linked", "review", "discarded","pilot_complete","pilot_expired","pilot_format","pilot_closing","pilot_close_unconfirmed"]).nullable(),
   syntheticOnly: z.boolean(),
   stage: z.enum(Object.keys(checkpoints) as [keyof typeof checkpoints, ...(keyof typeof checkpoints)[]]).nullish(),
@@ -26,6 +26,7 @@ export type BackgroundNativePort = {
   stopBackgroundCapture(): Promise<unknown>;
   backgroundCaptureSnapshot(): Promise<unknown>;
 };
+const possibleGap = "장부에 빠진 거래가 있을 수 있어요. 확인 후 빠진 거래만 직접 입력해 주세요.";
 function stoppedNotice(reason: z.infer<typeof BackgroundSnapshotSchema>["reason"]): string | null {
   switch (reason) {
     case null: return null;
@@ -34,7 +35,8 @@ function stoppedNotice(reason: z.infer<typeof BackgroundSnapshotSchema>["reason"
     case "pilot_close_unconfirmed": return "휴대폰 판독은 중지했지만 서버 종료 확인을 받지 못했어요. 알림 접근을 끄고 시험 장부의 마지막 기록을 확인해 주세요.";
     case "pilot_expired": return "10분 동안 확인된 거래가 없어 시험을 종료했어요. 실사용 저장은 미검증이에요.";
     case "auth_refresh_required": return "로그인 인증을 갱신해야 해서 판독을 중지했어요. 앱에서 로그인 상태를 확인한 후 판독 시작을 다시 눌러 주세요. 빠진 내역은 수기로 보완해 주세요.";
-    case "authority_unavailable": return "판독 권한을 서버에서 확인하지 못했어요. 이 알림의 내용은 읽지 않았어요.";
+    case "authority_unavailable": return `서버에서 판독 권한을 확인하지 못해 이 알림의 내용을 읽지 않았어요. ${possibleGap}`;
+    case "authority_unavailable_after_read": return `알림을 읽은 뒤 서버에서 판독 권한을 다시 확인하지 못해 거래를 전송하지 않았어요. ${possibleGap}`;
     case "listener_disconnected": return "Android와 알림 수집기의 연결이 끊겨 중지했어요.";
     case "delivery_unconfirmed": return "서버 응답을 확인하지 못했어요. 이미 저장됐을 수 있어요. 다시 입력하지 말고 먼저 장부를 새로고침해 확인해 주세요.";
     case "time_setup_required": return "거주 기준이 설정되지 않아 이 알림을 저장하지 못했어요. 거주 기준을 설정한 뒤 장부에 없는 내역만 수기로 작성해 주세요.";
