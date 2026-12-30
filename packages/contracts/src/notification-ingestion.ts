@@ -73,12 +73,6 @@ export const NotificationIngestionInputSchema = z
   })
   .strict()
   .refine(
-    ({ feeKrw, sourceApp, parserVersion }) =>
-      feeKrw === undefined ||
-      (sourceApp === "com.android.shell" && parserVersion === "financial-message-v1"),
-    { path: ["feeKrw"], message: "NOTIFICATION_FEE_SYNTHETIC_ONLY" },
-  )
-  .refine(
     ({ paymentInstrument, sourceApp, parserVersion, type }) => {
       if (paymentInstrument === undefined) return true;
       const toss =
@@ -92,6 +86,12 @@ export const NotificationIngestionInputSchema = z
       path: ["paymentInstrument"],
       message: "NOTIFICATION_PAYMENT_INSTRUMENT_SOURCE_MISMATCH",
     },
+  )
+  .refine(
+    ({ feeKrw, sourceApp, parserVersion }) =>
+      feeKrw === undefined ||
+      (sourceApp === "com.android.shell" && parserVersion === "financial-message-v1"),
+    { path: ["feeKrw"], message: "NOTIFICATION_FEE_SYNTHETIC_ONLY" },
   );
 export type NotificationIngestionInput = z.infer<
   typeof NotificationIngestionInputSchema

@@ -32,11 +32,18 @@ let http: Awaited<ReturnType<typeof notificationHttpFixture>>,
 let user: string,
   sid: string,
   roleCreated = false;
+let postgresServerIsLoopback: boolean;
 const token = Buffer.alloc(32, 73).toString("base64url"),
   origin = "https://app.example.test";
 
 beforeAll(async () => {
   db = await openNotificationConsentDatabase(true);
+  // Published container ports can connect via host loopback while PostgreSQL receives a bridge connection.
+  const { rows: [server] } = await db.admin.query<{ loopback: boolean }>(
+    "select coalesce(inet_server_addr()='127.0.0.1'::inet,false) as loopback",
+  );
+  if (!server) throw new Error("Missing disposable PostgreSQL server address check");
+  postgresServerIsLoopback = server.loopback;
   user = await seedUser(db.admin);
   sid = await seedCollectorSession(db.admin, user);
   await withConsentClient(user, async (c) => {
@@ -102,7 +109,8 @@ function postSyntheticFee(eventId: string, amountKrw: number, feeKrw?: number) {
   }));
 }
 
-it("stores a linked separate expense once without changing the main amount or exposing the fee reference", async () => {
+it("stores a linked separate expense once without changing the main amount or exposing the fee reference", async ({ skip }) => {
+  if (!postgresServerIsLoopback) return skip("Requires PostgreSQL itself to be bound on IPv4 loopback");
   const id = randomUUID();
   const first = await postSyntheticFee(id, 19_800, 370);
   expect(first.status).toBe(201);
@@ -130,7 +138,8 @@ it("stores a linked separate expense once without changing the main amount or ex
   )).rows).toEqual([{ kind: "income", amount: 19_800 }, { kind: "expense", amount: 370 }]);
 });
 
-it("rolls back the original and receipt when storage rejects the separate fee", async () => {
+it("rolls back the original and receipt when storage rejects the separate fee", async ({ skip }) => {
+  if (!postgresServerIsLoopback) return skip("Requires PostgreSQL itself to be bound on IPv4 loopback");
   const id = randomUUID();
   await db.admin.query("alter table finance.transaction_history add constraint synthetic_fee_test_failure check (amount_krw <> 373)");
   try {
@@ -147,10 +156,11 @@ it("rolls back the original and receipt when storage rejects the separate fee", 
   }
 });
 
-it.each([
+it.for([
   { condition: "missing marker", sql: "delete from app_private.synthetic_notification_fee_fixture", amount: 19_802 },
   { condition: "wrong marker", sql: "update app_private.synthetic_notification_fee_fixture set purpose='other-local-purpose'", amount: 19_803 },
-])("denies a fee when the local DB has a $condition but accepts the ordinary synthetic receipt", async ({ sql, amount }) => {
+])("denies a fee when the local DB has a $condition but accepts the ordinary synthetic receipt", async ({ sql, amount }, { skip }) => {
+  if (!postgresServerIsLoopback) return skip("Requires PostgreSQL loopback to isolate the marker gate");
   const id = randomUUID();
   await db.admin.query(sql);
   try {
@@ -168,6 +178,24 @@ it.each([
       values (true,current_database(),'notification-fee-disposable-v1')
       on conflict (singleton) do update set database_name=excluded.database_name,purpose=excluded.purpose`);
   }
+});
+
+it("denies a fee over a non-loopback PostgreSQL connection despite a correct fixture marker", async ({ skip }) => {
+  if (postgresServerIsLoopback) return skip("Covers a published container port, not a direct local PostgreSQL socket");
+  const { rows: marker } = await db.admin.query(
+    "select 1 from app_private.synthetic_notification_fee_fixture where singleton and database_name=current_database() and purpose='notification-fee-disposable-v1'",
+  );
+  expect(marker).toHaveLength(1);
+  const id = randomUUID(), amount = 19_804, fee = 375;
+  expect((await postSyntheticFee(id, amount, fee)).status).toBe(503);
+  const { rows } = await db.admin.query(
+    `select
+       (select count(*)::int from finance.notification_receipts where user_id=$1 and event_id=$2) as receipts,
+       (select count(*)::int from finance.transaction_history where user_id=$1 and amount_krw in ($3,$4)) as entries`,
+    [user, id, amount, fee],
+  );
+  expect(rows).toEqual([{ receipts: 0, entries: 0 }]);
+  expect((await postSyntheticFee(id, amount)).status).toBe(201);
 });
 
 it.each([
